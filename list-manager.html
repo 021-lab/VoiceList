@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-<meta name="preview-build-hash" content="v02-c3db30abb30082b6">
+<meta name="preview-build-hash" content="v02-6def80c7acac3c01">
 <title>Список</title>
 <style>
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
@@ -1104,7 +1104,7 @@ header h1 { flex: 1; font-size: 20px; font-weight: 700; color: #1a1a2e; }
 </div>
 
 <script>
-window.__LIST_MANAGER_BUILD_HASH__ = "v02-c3db30abb30082b6";
+window.__LIST_MANAGER_BUILD_HASH__ = "v02-6def80c7acac3c01";
 </script>
 <script>
 (() => {
@@ -1116,12 +1116,10 @@ window.__LIST_MANAGER_BUILD_HASH__ = "v02-c3db30abb30082b6";
     network: "network",
     "no-speech": "silence"
   };
-  var continuousWorks = (userAgent = "") => !(/AppleWebKit/.test(userAgent) && !/Chrome\/|Chromium|Android/.test(userAgent));
   var BrowserASR = class {
-    constructor({ recognitionFactory = null, finalTimeoutMs = 1500, continuous = continuousWorks(globalThis.navigator?.userAgent) } = {}) {
+    constructor({ recognitionFactory = null, finalTimeoutMs = 1500 } = {}) {
       this.recognitionFactory = recognitionFactory;
       this.finalTimeoutMs = finalTimeoutMs;
-      this.continuous = continuous;
       this.finalText = "";
       this.interimText = "";
       this.started = false;
@@ -1140,7 +1138,7 @@ window.__LIST_MANAGER_BUILD_HASH__ = "v02-c3db30abb30082b6";
       }
       this.recognition = recognition;
       recognition.lang = "ru-RU";
-      recognition.continuous = this.continuous;
+      recognition.continuous = true;
       recognition.interimResults = true;
       recognition.onresult = (event) => {
         let interim = "";
@@ -1167,18 +1165,8 @@ window.__LIST_MANAGER_BUILD_HASH__ = "v02-c3db30abb30082b6";
         }
       };
       recognition.onerror = (event) => {
-        if (!this.continuous && this.started && event.error === "no-speech") return;
-        this.failed = true;
         const code = ERROR_CODES[event.error] || "aborted";
         handlers.onError(code);
-      };
-      recognition.onend = () => {
-        if (this.continuous || !this.started || this.failed) return;
-        try {
-          recognition.start();
-        } catch {
-          this.failed = true;
-        }
       };
       try {
         recognition.start();
@@ -3732,7 +3720,7 @@ class AudioProcessingWorklet extends AudioWorkletProcessor {
   async function bootstrap() {
     const client = new Client({ view: "frontier" });
     window.__voiceListClient = client;
-    document.documentElement.dataset.previewBuildHash = false ? "v02-dev" : "v02-c3db30abb30082b6";
+    document.documentElement.dataset.previewBuildHash = false ? "v02-dev" : "v02-6def80c7acac3c01";
     await client.connect();
     const $ = (id) => document.getElementById(id);
     const live = createLiveVoice({
