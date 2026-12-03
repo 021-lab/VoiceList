@@ -58,6 +58,9 @@ class BrowserASR {
         handlers.onInterim(interim);
       }
     };
+    // The indicator shows only once the microphone really listens: words before it are lost.
+    let ready = false;
+    recognition.onstart = recognition.onaudiostart = () => { if (!ready) { ready = true; handlers.onReady?.(); } };
     recognition.onerror = (event) => {
       // A pause between phrases ends a phrase-mode session; listening resumes on its end.
       if (!this.continuous && this.started && event.error === 'no-speech') return;

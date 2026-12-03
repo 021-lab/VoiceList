@@ -48,3 +48,12 @@ it('непрерывный режим только там, где он возв�
   expect(continuousWorks('Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36')).toBe(true);
   expect(continuousWorks('Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36')).toBe(true);
 });
+
+it('сообщает о готовности один раз, когда браузер реально начал слушать', () => {
+  const recognition = { start() {}, stop() {} };
+  let ready = 0;
+  new BrowserASR({ recognitionFactory: () => recognition, continuous: false }).start({ onReady: () => { ready += 1; }, onInterim() {}, onFinal() {}, onError() {} });
+  expect(ready).toBe(0);
+  recognition.onstart(); recognition.onaudiostart(); recognition.onend(); recognition.onstart();
+  expect(ready).toBe(1);
+});

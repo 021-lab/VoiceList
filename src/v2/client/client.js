@@ -33,7 +33,7 @@ const walk = (node, fn) => { if (!node) return; fn(node); for (const child of no
 
 /** Browser boundary. Owns view/input state, never a mutable task projection. */
 export class Client {
-  constructor({ document: dom = globalThis.document, fetch: fetcher = globalThis.fetch?.bind(globalThis), storage = globalThis.sessionStorage, pollMs = 1200, idlePollMs = 15000, WebSocketCtor, asrFactory, view = 'list' } = {}) {
+  constructor({ document: dom = globalThis.document, fetch: fetcher = globalThis.fetch?.bind(globalThis), storage = globalThis.sessionStorage, pollMs = 1200, idlePollMs = 15000, WebSocketCtor, asrFactory, view = 'list', voiceTailMs = 1000 } = {}) {
     this.dom = dom;
     this.win = dom.defaultView;
     this.fetch = fetcher;
@@ -47,6 +47,8 @@ export class Client {
     this.socket = null;
     this.socketAttempts = 0;
     this.socketRetryTimer = null;
+    // Recognition keeps listening this long after release, so the last words are not cut off.
+    this.voiceTailMs = voiceTailMs;
     this.asrFactory = asrFactory || (() => this.win.__voiceTest ? new MockASR(this.win.__voiceTest) : new BrowserASR());
     this.clientKey = this.readStorage('voicelist.v02.client') || this.win.crypto.randomUUID();
     this.writeStorage('voicelist.v02.client', this.clientKey);
@@ -65,6 +67,8 @@ export class Client {
     this.connected = false;
     this.navigationGeneration = 0;
     this.gesture = new GestureController({
+      // A running live conversation keeps the microphone until a real hold takes it over.
+      prepareVoice: (target) => { if (target.taskId && !this.realtime?.active) this.prepareVoice(target); },
       startVoice: (target, p) => this.startVoice(target, p), finishVoice: (target) => this.finishVoice(target),
       cancelVoice: () => this.cancelVoice(), editVoice: (target) => this.finishVoice(target, true),
       tap: (target) => this.tap(target), drag: (...args) => this.drag(...args), swipe: (...args) => this.swipe(...args)
@@ -653,19 +657,36 @@ export class Client {
       this.applyCollapse(); const chevron = target.element.querySelector('.chevron'); if (chevron) chevron.textContent = this.collapsed.get(target.taskId) ? '▶' : '▼';
     } else void this.navigate('edit', { taskId: target.taskId });
   }
+  prepareVoice(target) {
+    this.cancelVoice();
+    // A voice still listening after release keeps its words but stops drawing the overlay.
+    if (this.tailVoice?.live) { this.tailVoice.live = false; if (this.$('v02-transcript')) this.$('v02-transcript').hidden = true; }
+    const voice = { target, text: '', final: '', error: false, ready: false, shown: false, live: true, asr: this.asrFactory() };
+    this.voice = voice;
+    voice.asr.start({
+      onReady: () => { voice.ready = true; this.drawVoice(voice); },
+      onInterim: (text) => { voice.text = text; this.drawVoice(voice); },
+      onFinal: (text) => { voice.final = text; voice.text = text; this.drawVoice(voice); },
+      onError: (code) => { voice.error = asrErrors[code] || asrErrors.aborted; this.drawVoice(voice); }
+    });
+    return voice;
+  }
+  drawVoice(voice) {
+    const overlay = this.$('v02-transcript'); if (!overlay || !voice.shown || !voice.live) return;
+    // «Говорите…» appears only when the browser reports that it really listens.
+    if (!['editing', 'cancelled'].includes(overlay.dataset.state)) overlay.dataset.state = voice.ready ? 'recording' : 'starting';
+    const heard = voice.final && voice.text !== voice.final ? `${voice.final} ${voice.text}` : voice.text;
+    overlay.textContent = heard || voice.error || (voice.ready ? 'Говорите…' : 'Включаю микрофон…');
+  }
   startVoice(target, p) {
     this.realtime?.stop();
-    this.voice = { target, text: '', final: '', error: false, asr: this.asrFactory() };
-    const voice = this.voice;
+    const voice = this.voice?.target.element === target.element ? this.voice : this.prepareVoice(target);
+    voice.shown = true;
     target.element.classList.add('v02-voice-target');
-    const overlay = this.$('v02-transcript'); overlay.hidden = false; overlay.dataset.state = 'recording';
+    const overlay = this.$('v02-transcript'); overlay.hidden = false;
     overlay.style.left = `${Math.max(8, Math.min(p.x - 100, this.win.innerWidth - 280))}px`;
-    overlay.style.top = `${Math.max(8, p.y - 75)}px`; overlay.textContent = 'Говорите…';
-    voice.asr.start({
-      onInterim: (text) => { voice.text = text; if (this.voice === voice) overlay.textContent = voice.final ? `${voice.final} ${text}` : text; },
-      onFinal: (text) => { voice.final = text; voice.text = text; if (this.voice === voice) overlay.textContent = text; },
-      onError: (code) => { voice.error = asrErrors[code] || asrErrors.aborted; if (this.voice === voice && !(voice.final || voice.text)) overlay.textContent = voice.error; }
-    });
+    overlay.style.top = `${Math.max(8, p.y - 75)}px`;
+    this.drawVoice(voice);
     voice.asr.speak?.();
   }
   transcriptHint(text, state) {
@@ -675,8 +696,10 @@ export class Client {
   }
   cancelVoice() {
     const voice = this.voice; this.voice = null;
-    if (voice) { voice.target.element.classList.remove('v02-voice-target'); void voice.asr.stop(); }
-    if (this.$('v02-transcript')) this.$('v02-transcript').hidden = true;
+    if (!voice) return;
+    voice.live = false;
+    voice.target.element.classList.remove('v02-voice-target'); void voice.asr.stop();
+    if (voice.shown && this.$('v02-transcript')) this.$('v02-transcript').hidden = true;
   }
   async finishVoice(target, edit = false) {
     const voice = this.voice; if (!voice) return;
@@ -685,13 +708,15 @@ export class Client {
     // await because the user activation has already expired.
     const initialDraft = (voice.final || voice.text).trim();
     const editor = edit ? this.editTranscript(initialDraft, target) : null;
+    // Released: the next touch starts its own voice while this one hears the last words.
+    this.voice = null; this.tailVoice = voice;
+    if (this.voiceTailMs) await new Promise((resolve) => setTimeout(resolve, this.voiceTailMs));
     await voice.asr.stop();
     const text = (voice.final || voice.text).trim();
-    if (this.voice === voice) {
-      this.voice = null;
-      voice.target.element.classList.remove('v02-voice-target');
-      if (this.$('v02-transcript')) this.$('v02-transcript').hidden = true;
-    }
+    voice.target.element.classList.remove('v02-voice-target');
+    if (voice.live && this.$('v02-transcript')) this.$('v02-transcript').hidden = true;
+    voice.live = false;
+    if (this.tailVoice === voice) this.tailVoice = null;
     if (edit) {
       // A final ASR result may arrive during stop(). Apply it only while the
       // user has not changed the draft that was shown on release.

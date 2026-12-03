@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-<meta name="preview-build-hash" content="v02-3282c42093b3752c">
+<meta name="preview-build-hash" content="v02-c3db30abb30082b6">
 <title>Список</title>
 <style>
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
@@ -1104,7 +1104,7 @@ header h1 { flex: 1; font-size: 20px; font-weight: 700; color: #1a1a2e; }
 </div>
 
 <script>
-window.__LIST_MANAGER_BUILD_HASH__ = "v02-3282c42093b3752c";
+window.__LIST_MANAGER_BUILD_HASH__ = "v02-c3db30abb30082b6";
 </script>
 <script>
 (() => {
@@ -1157,6 +1157,13 @@ window.__LIST_MANAGER_BUILD_HASH__ = "v02-3282c42093b3752c";
         if (interim) {
           this.interimText = interim;
           handlers.onInterim(interim);
+        }
+      };
+      let ready = false;
+      recognition.onstart = recognition.onaudiostart = () => {
+        if (!ready) {
+          ready = true;
+          handlers.onReady?.();
         }
       };
       recognition.onerror = (event) => {
@@ -1226,6 +1233,7 @@ window.__LIST_MANAGER_BUILD_HASH__ = "v02-3282c42093b3752c";
         return false;
       }
       this.started = true;
+      handlers.onReady?.();
       return true;
     }
     // Проиграть речь: слово за словом, как отдаёт живой движок.
@@ -1289,8 +1297,8 @@ window.__LIST_MANAGER_BUILD_HASH__ = "v02-3282c42093b3752c";
 
   // src/v2/client/gesture-controller.js
   var GestureController = class {
-    constructor({ startVoice, finishVoice, cancelVoice, editVoice, drag, swipe, tap, holdMs = 300 }) {
-      Object.assign(this, { startVoice, finishVoice, cancelVoice, editVoice, drag, swipe, tap, holdMs });
+    constructor({ prepareVoice, startVoice, finishVoice, cancelVoice, editVoice, drag, swipe, tap, holdMs = 300 }) {
+      Object.assign(this, { prepareVoice, startVoice, finishVoice, cancelVoice, editVoice, drag, swipe, tap, holdMs });
       this.state = "idle";
     }
     begin(point2, target) {
@@ -1299,6 +1307,7 @@ window.__LIST_MANAGER_BUILD_HASH__ = "v02-3282c42093b3752c";
       this.point = point2;
       this.target = target;
       this.state = "holding";
+      this.prepareVoice?.(target);
       this.timer = setTimeout(() => {
         if (this.state !== "holding") return;
         this.state = "recording";
@@ -1312,6 +1321,7 @@ window.__LIST_MANAGER_BUILD_HASH__ = "v02-3282c42093b3752c";
       const dy = point2.y - this.origin.y;
       if (this.state === "holding" && Math.abs(dx) > 20 && Math.abs(dx) > Math.abs(dy)) {
         clearTimeout(this.timer);
+        this.cancelVoice?.();
         this.state = "swiping";
       } else if (this.state === "holding" && Math.abs(dy) > 15) {
         this.cancel();
@@ -1338,14 +1348,17 @@ window.__LIST_MANAGER_BUILD_HASH__ = "v02-3282c42093b3752c";
       this.state = "idle";
       if (state === "recording") await this.finishVoice?.(target);
       if (state === "editing") await this.editVoice?.(target);
-      if (state === "holding") this.tap?.(target);
+      if (state === "holding") {
+        this.cancelVoice?.();
+        this.tap?.(target);
+      }
       if (state === "dragging") this.drag?.("end", target, point2, { dx: point2.x - this.origin.x, dy: point2.y - this.origin.y });
       if (state === "swiping") this.swipe?.("end", target, point2, { dx: point2.x - this.origin.x, dy: point2.y - this.origin.y });
       this.target = null;
     }
     cancel() {
       clearTimeout(this.timer);
-      if (["recording", "editing"].includes(this.state)) this.cancelVoice?.();
+      if (["holding", "recording", "editing"].includes(this.state)) this.cancelVoice?.();
       if (this.state === "dragging") this.drag?.("cancel", this.target, this.point, {});
       if (this.state === "swiping") this.swipe?.("cancel", this.target, this.point, {});
       this.state = "idle";
@@ -1559,6 +1572,8 @@ window.__LIST_MANAGER_BUILD_HASH__ = "v02-3282c42093b3752c";
 .v02-toast{pointer-events:auto;border:0;border-radius:12px;padding:13px 18px;max-width:540px;background:#1a1a2e;color:white;box-shadow:0 5px 20px #0002;font:inherit;text-align:left;cursor:pointer}
 .v02-voice-target{outline:2px solid #007aff;outline-offset:2px}
 .v02-transcript{position:fixed;z-index:2300;max-width:min(420px,90vw);padding:10px 14px;background:#fff;border:1px solid #007aff;border-radius:12px;box-shadow:0 5px 20px #0002;color:#1a1a2e;pointer-events:none;font-size:15px}
+.v02-transcript[data-state=starting]{border-color:#c7c7cc;color:#8e8e93}
+.v02-transcript[data-state=recording]::before{content:'';display:inline-block;width:8px;height:8px;margin-right:8px;border-radius:50%;background:#ff3b30;vertical-align:middle}
 .v02-transcript[data-state=editing]{border:2px solid #007aff;box-shadow:0 0 0 4px #007aff20,0 5px 20px #0002;background:#f5faff;white-space:pre-line}
 .v02-transcript[data-state=cancelled]{border-color:transparent;box-shadow:none;background:#f0f2f5;color:#555}
 .v02-action-page{position:fixed;inset:0;background:#f0f2f5;z-index:1400;overflow:auto;padding-bottom:calc(24px + env(safe-area-inset-bottom))}
@@ -1611,7 +1626,7 @@ button:focus-visible,a:focus-visible{outline:3px solid #007aff;outline-offset:3p
     for (const child of node.children || []) walk(child, fn);
   };
   var Client = class {
-    constructor({ document: dom = globalThis.document, fetch: fetcher = globalThis.fetch?.bind(globalThis), storage = globalThis.sessionStorage, pollMs = 1200, idlePollMs = 15e3, WebSocketCtor, asrFactory, view = "list" } = {}) {
+    constructor({ document: dom = globalThis.document, fetch: fetcher = globalThis.fetch?.bind(globalThis), storage = globalThis.sessionStorage, pollMs = 1200, idlePollMs = 15e3, WebSocketCtor, asrFactory, view = "list", voiceTailMs = 1e3 } = {}) {
       this.dom = dom;
       this.win = dom.defaultView;
       this.fetch = fetcher;
@@ -1623,6 +1638,7 @@ button:focus-visible,a:focus-visible{outline:3px solid #007aff;outline-offset:3p
       this.socket = null;
       this.socketAttempts = 0;
       this.socketRetryTimer = null;
+      this.voiceTailMs = voiceTailMs;
       this.asrFactory = asrFactory || (() => this.win.__voiceTest ? new MockASR(this.win.__voiceTest) : new BrowserASR());
       this.clientKey = this.readStorage("voicelist.v02.client") || this.win.crypto.randomUUID();
       this.writeStorage("voicelist.v02.client", this.clientKey);
@@ -1644,6 +1660,10 @@ button:focus-visible,a:focus-visible{outline:3px solid #007aff;outline-offset:3p
       this.connected = false;
       this.navigationGeneration = 0;
       this.gesture = new GestureController({
+        // A running live conversation keeps the microphone until a real hold takes it over.
+        prepareVoice: (target) => {
+          if (target.taskId && !this.realtime?.active) this.prepareVoice(target);
+        },
         startVoice: (target, p) => this.startVoice(target, p),
         finishVoice: (target) => this.finishVoice(target),
         cancelVoice: () => this.cancelVoice(),
@@ -2456,32 +2476,52 @@ button:focus-visible,a:focus-visible{outline:3px solid #007aff;outline-offset:3p
         if (chevron) chevron.textContent = this.collapsed.get(target.taskId) ? "\u25B6" : "\u25BC";
       } else void this.navigate("edit", { taskId: target.taskId });
     }
-    startVoice(target, p) {
-      this.realtime?.stop();
-      this.voice = { target, text: "", final: "", error: false, asr: this.asrFactory() };
-      const voice = this.voice;
-      target.element.classList.add("v02-voice-target");
-      const overlay = this.$("v02-transcript");
-      overlay.hidden = false;
-      overlay.dataset.state = "recording";
-      overlay.style.left = `${Math.max(8, Math.min(p.x - 100, this.win.innerWidth - 280))}px`;
-      overlay.style.top = `${Math.max(8, p.y - 75)}px`;
-      overlay.textContent = "\u0413\u043E\u0432\u043E\u0440\u0438\u0442\u0435\u2026";
+    prepareVoice(target) {
+      this.cancelVoice();
+      if (this.tailVoice?.live) {
+        this.tailVoice.live = false;
+        if (this.$("v02-transcript")) this.$("v02-transcript").hidden = true;
+      }
+      const voice = { target, text: "", final: "", error: false, ready: false, shown: false, live: true, asr: this.asrFactory() };
+      this.voice = voice;
       voice.asr.start({
+        onReady: () => {
+          voice.ready = true;
+          this.drawVoice(voice);
+        },
         onInterim: (text) => {
           voice.text = text;
-          if (this.voice === voice) overlay.textContent = voice.final ? `${voice.final} ${text}` : text;
+          this.drawVoice(voice);
         },
         onFinal: (text) => {
           voice.final = text;
           voice.text = text;
-          if (this.voice === voice) overlay.textContent = text;
+          this.drawVoice(voice);
         },
         onError: (code) => {
           voice.error = asrErrors[code] || asrErrors.aborted;
-          if (this.voice === voice && !(voice.final || voice.text)) overlay.textContent = voice.error;
+          this.drawVoice(voice);
         }
       });
+      return voice;
+    }
+    drawVoice(voice) {
+      const overlay = this.$("v02-transcript");
+      if (!overlay || !voice.shown || !voice.live) return;
+      if (!["editing", "cancelled"].includes(overlay.dataset.state)) overlay.dataset.state = voice.ready ? "recording" : "starting";
+      const heard = voice.final && voice.text !== voice.final ? `${voice.final} ${voice.text}` : voice.text;
+      overlay.textContent = heard || voice.error || (voice.ready ? "\u0413\u043E\u0432\u043E\u0440\u0438\u0442\u0435\u2026" : "\u0412\u043A\u043B\u044E\u0447\u0430\u044E \u043C\u0438\u043A\u0440\u043E\u0444\u043E\u043D\u2026");
+    }
+    startVoice(target, p) {
+      this.realtime?.stop();
+      const voice = this.voice?.target.element === target.element ? this.voice : this.prepareVoice(target);
+      voice.shown = true;
+      target.element.classList.add("v02-voice-target");
+      const overlay = this.$("v02-transcript");
+      overlay.hidden = false;
+      overlay.style.left = `${Math.max(8, Math.min(p.x - 100, this.win.innerWidth - 280))}px`;
+      overlay.style.top = `${Math.max(8, p.y - 75)}px`;
+      this.drawVoice(voice);
       voice.asr.speak?.();
     }
     transcriptHint(text, state) {
@@ -2495,24 +2535,26 @@ ${text}`;
     cancelVoice() {
       const voice = this.voice;
       this.voice = null;
-      if (voice) {
-        voice.target.element.classList.remove("v02-voice-target");
-        void voice.asr.stop();
-      }
-      if (this.$("v02-transcript")) this.$("v02-transcript").hidden = true;
+      if (!voice) return;
+      voice.live = false;
+      voice.target.element.classList.remove("v02-voice-target");
+      void voice.asr.stop();
+      if (voice.shown && this.$("v02-transcript")) this.$("v02-transcript").hidden = true;
     }
     async finishVoice(target, edit = false) {
       const voice = this.voice;
       if (!voice) return;
       const initialDraft = (voice.final || voice.text).trim();
       const editor = edit ? this.editTranscript(initialDraft, target) : null;
+      this.voice = null;
+      this.tailVoice = voice;
+      if (this.voiceTailMs) await new Promise((resolve) => setTimeout(resolve, this.voiceTailMs));
       await voice.asr.stop();
       const text = (voice.final || voice.text).trim();
-      if (this.voice === voice) {
-        this.voice = null;
-        voice.target.element.classList.remove("v02-voice-target");
-        if (this.$("v02-transcript")) this.$("v02-transcript").hidden = true;
-      }
+      voice.target.element.classList.remove("v02-voice-target");
+      if (voice.live && this.$("v02-transcript")) this.$("v02-transcript").hidden = true;
+      voice.live = false;
+      if (this.tailVoice === voice) this.tailVoice = null;
       if (edit) {
         if (text && this.transcriptEditor === editor.overlay && editor.input.value === initialDraft) {
           editor.input.value = text;
@@ -3690,7 +3732,7 @@ class AudioProcessingWorklet extends AudioWorkletProcessor {
   async function bootstrap() {
     const client = new Client({ view: "frontier" });
     window.__voiceListClient = client;
-    document.documentElement.dataset.previewBuildHash = false ? "v02-dev" : "v02-3282c42093b3752c";
+    document.documentElement.dataset.previewBuildHash = false ? "v02-dev" : "v02-c3db30abb30082b6";
     await client.connect();
     const $ = (id) => document.getElementById(id);
     const live = createLiveVoice({
