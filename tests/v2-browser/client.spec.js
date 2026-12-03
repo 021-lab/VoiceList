@@ -36,6 +36,15 @@ async function add(page, title) {
   const row = page.locator('.list-item-wrapper').filter({ has: page.locator('.item-title', { hasText: title }) });
   await expect(row).toBeVisible(); createdTaskIds.push(await row.getAttribute('data-id')); return row;
 }
+// The list re-renders when the server confirms a command; a swipe must start on the final rows.
+async function settled(page) {
+  await page.evaluate(() => new Promise((resolve) => {
+    let timer = setTimeout(done, 400);
+    const observer = new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(done, 400); });
+    function done() { observer.disconnect(); resolve(); }
+    observer.observe(document.getElementById('list-container'), { childList: true, subtree: true });
+  }));
+}
 async function swipe(page, row, label, direction = -1) {
   await row.scrollIntoViewIfNeeded(); const rect = await row.boundingBox();
   const startX = rect.x + rect.width / 2, endX = startX + direction * page.viewportSize().width * 0.3;
@@ -92,9 +101,10 @@ test('frontier: right swipe on any task sets a deadline', async ({ page }) => {
   await page.getByRole('button', { name: 'Фронтир' }).click();
   const row = page.locator('.list-item-wrapper').filter({ has: page.locator('.item-title', { hasText: title }) });
   await expect(row).toContainText('Open'); createdTaskIds.push(await row.getAttribute('data-id'));
+  await settled(page);
   await swipe(page, row.locator('.list-item'), 'Завтра', 1);
   await expect(row.locator('.item-deadline')).toHaveText('1');
-  await page.reload(); await page.getByRole('button', { name: 'Фронтир' }).click();
+  await page.reload(); await expect(page.locator('#frontier-tab-btn')).toHaveClass(/active/);
   await expect(row.locator('.item-deadline')).toHaveText('1');
 });
 
