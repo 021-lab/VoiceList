@@ -3,7 +3,8 @@ import { createLiveVoice } from './live-voice.js';
 import { createGeminiVoice } from './gemini-voice.js';
 
 async function bootstrap() {
-  const client = new Client();
+  // The page opens on the frontier: what to do next, not the whole tree.
+  const client = new Client({ view: 'frontier' });
   window.__voiceListClient = client;
   document.documentElement.dataset.previewBuildHash = typeof __PREVIEW_BUILD_HASH__ === 'undefined' ? 'v02-dev' : __PREVIEW_BUILD_HASH__;
   await client.connect();

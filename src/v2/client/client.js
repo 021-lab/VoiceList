@@ -33,7 +33,7 @@ const walk = (node, fn) => { if (!node) return; fn(node); for (const child of no
 
 /** Browser boundary. Owns view/input state, never a mutable task projection. */
 export class Client {
-  constructor({ document: dom = globalThis.document, fetch: fetcher = globalThis.fetch?.bind(globalThis), storage = globalThis.sessionStorage, pollMs = 1200, idlePollMs = 15000, WebSocketCtor, asrFactory } = {}) {
+  constructor({ document: dom = globalThis.document, fetch: fetcher = globalThis.fetch?.bind(globalThis), storage = globalThis.sessionStorage, pollMs = 1200, idlePollMs = 15000, WebSocketCtor, asrFactory, view = 'list' } = {}) {
     this.dom = dom;
     this.win = dom.defaultView;
     this.fetch = fetcher;
@@ -51,7 +51,7 @@ export class Client {
     this.clientKey = this.readStorage('voicelist.v02.client') || this.win.crypto.randomUUID();
     this.writeStorage('voicelist.v02.client', this.clientKey);
     this.seq = Number(this.readStorage('voicelist.v02.seq') || 0);
-    this.viewContext = { view: 'list' };
+    this.viewContext = { view };
     this.nodes = new Map();
     this.backStack = [];
     this.pending = new Map();

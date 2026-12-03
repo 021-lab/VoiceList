@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-<meta name="preview-build-hash" content="v02-e9beebda4e146536">
+<meta name="preview-build-hash" content="v02-3282c42093b3752c">
 <title>Список</title>
 <style>
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
@@ -1104,7 +1104,7 @@ header h1 { flex: 1; font-size: 20px; font-weight: 700; color: #1a1a2e; }
 </div>
 
 <script>
-window.__LIST_MANAGER_BUILD_HASH__ = "v02-e9beebda4e146536";
+window.__LIST_MANAGER_BUILD_HASH__ = "v02-3282c42093b3752c";
 </script>
 <script>
 (() => {
@@ -1116,10 +1116,12 @@ window.__LIST_MANAGER_BUILD_HASH__ = "v02-e9beebda4e146536";
     network: "network",
     "no-speech": "silence"
   };
+  var continuousWorks = (userAgent = "") => !(/AppleWebKit/.test(userAgent) && !/Chrome\/|Chromium|Android/.test(userAgent));
   var BrowserASR = class {
-    constructor({ recognitionFactory = null, finalTimeoutMs = 1500 } = {}) {
+    constructor({ recognitionFactory = null, finalTimeoutMs = 1500, continuous = continuousWorks(globalThis.navigator?.userAgent) } = {}) {
       this.recognitionFactory = recognitionFactory;
       this.finalTimeoutMs = finalTimeoutMs;
+      this.continuous = continuous;
       this.finalText = "";
       this.interimText = "";
       this.started = false;
@@ -1138,7 +1140,7 @@ window.__LIST_MANAGER_BUILD_HASH__ = "v02-e9beebda4e146536";
       }
       this.recognition = recognition;
       recognition.lang = "ru-RU";
-      recognition.continuous = true;
+      recognition.continuous = this.continuous;
       recognition.interimResults = true;
       recognition.onresult = (event) => {
         let interim = "";
@@ -1158,8 +1160,18 @@ window.__LIST_MANAGER_BUILD_HASH__ = "v02-e9beebda4e146536";
         }
       };
       recognition.onerror = (event) => {
+        if (!this.continuous && this.started && event.error === "no-speech") return;
+        this.failed = true;
         const code = ERROR_CODES[event.error] || "aborted";
         handlers.onError(code);
+      };
+      recognition.onend = () => {
+        if (this.continuous || !this.started || this.failed) return;
+        try {
+          recognition.start();
+        } catch {
+          this.failed = true;
+        }
       };
       try {
         recognition.start();
@@ -1599,7 +1611,7 @@ button:focus-visible,a:focus-visible{outline:3px solid #007aff;outline-offset:3p
     for (const child of node.children || []) walk(child, fn);
   };
   var Client = class {
-    constructor({ document: dom = globalThis.document, fetch: fetcher = globalThis.fetch?.bind(globalThis), storage = globalThis.sessionStorage, pollMs = 1200, idlePollMs = 15e3, WebSocketCtor, asrFactory } = {}) {
+    constructor({ document: dom = globalThis.document, fetch: fetcher = globalThis.fetch?.bind(globalThis), storage = globalThis.sessionStorage, pollMs = 1200, idlePollMs = 15e3, WebSocketCtor, asrFactory, view = "list" } = {}) {
       this.dom = dom;
       this.win = dom.defaultView;
       this.fetch = fetcher;
@@ -1615,7 +1627,7 @@ button:focus-visible,a:focus-visible{outline:3px solid #007aff;outline-offset:3p
       this.clientKey = this.readStorage("voicelist.v02.client") || this.win.crypto.randomUUID();
       this.writeStorage("voicelist.v02.client", this.clientKey);
       this.seq = Number(this.readStorage("voicelist.v02.seq") || 0);
-      this.viewContext = { view: "list" };
+      this.viewContext = { view };
       this.nodes = /* @__PURE__ */ new Map();
       this.backStack = [];
       this.pending = /* @__PURE__ */ new Map();
@@ -3676,9 +3688,9 @@ class AudioProcessingWorklet extends AudioWorkletProcessor {
 
   // src/v2/client/entry.js
   async function bootstrap() {
-    const client = new Client();
+    const client = new Client({ view: "frontier" });
     window.__voiceListClient = client;
-    document.documentElement.dataset.previewBuildHash = false ? "v02-dev" : "v02-e9beebda4e146536";
+    document.documentElement.dataset.previewBuildHash = false ? "v02-dev" : "v02-3282c42093b3752c";
     await client.connect();
     const $ = (id) => document.getElementById(id);
     const live = createLiveVoice({

@@ -9,10 +9,15 @@ const ERROR_CODES = {
   network: 'network', 'no-speech': 'silence'
 };
 
+// Safari (every browser on iPhone) often returns no results at all in continuous mode,
+// so there the recognizer listens phrase by phrase and restarts while the task is held.
+const continuousWorks = (userAgent = '') => !(/AppleWebKit/.test(userAgent) && !/Chrome\/|Chromium|Android/.test(userAgent));
+
 class BrowserASR {
-  constructor({ recognitionFactory = null, finalTimeoutMs = 1500 } = {}) {
+  constructor({ recognitionFactory = null, finalTimeoutMs = 1500, continuous = continuousWorks(globalThis.navigator?.userAgent) } = {}) {
     this.recognitionFactory = recognitionFactory;
     this.finalTimeoutMs = finalTimeoutMs;
+    this.continuous = continuous;
     this.finalText = '';
     this.interimText = '';
     this.started = false;
@@ -34,7 +39,7 @@ class BrowserASR {
 
     this.recognition = recognition;
     recognition.lang = 'ru-RU';
-    recognition.continuous = true;
+    recognition.continuous = this.continuous;
     recognition.interimResults = true;
     recognition.onresult = (event) => {
       let interim = '';
@@ -54,8 +59,15 @@ class BrowserASR {
       }
     };
     recognition.onerror = (event) => {
+      // A pause between phrases ends a phrase-mode session; listening resumes on its end.
+      if (!this.continuous && this.started && event.error === 'no-speech') return;
+      this.failed = true;
       const code = ERROR_CODES[event.error] || 'aborted';
       handlers.onError(code);
+    };
+    recognition.onend = () => {
+      if (this.continuous || !this.started || this.failed) return;
+      try { recognition.start(); } catch { this.failed = true; }
     };
 
     try {
@@ -97,4 +109,4 @@ class BrowserASR {
   hasInterim() { return true; }
 }
 
-export { BrowserASR };
+export { BrowserASR, continuousWorks };

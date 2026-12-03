@@ -5,10 +5,17 @@ let createdTaskIds = [];
 test.beforeEach(async ({ page, request }) => {
   createdTaskIds = [];
   expect((await request.get('/health')).status()).toBe(200);
+  await openList(page);
+});
+// The page opens on the frontier; most scenarios work in the full list, reached by its tab.
+async function openList(page) {
   await page.goto('/');
   await expect(page.locator('#list-container')).toBeVisible();
   await expect.poll(() => page.evaluate(() => Boolean(window.__voiceListClient?.document))).toBe(true);
-});
+  await expect(page.locator('#frontier-tab-btn')).toHaveClass(/active/);
+  await page.locator('#frontier-tab-btn').click();
+  await expect(page.locator('#frontier-tab-btn')).not.toHaveClass(/active/);
+}
 test.afterEach(async ({ request }) => {
   const clientKey = `uat-cleanup-${Date.now()}-${Math.random().toString(16).slice(2)}`;
   let seq = 0;
@@ -217,8 +224,7 @@ test('hold voice sends final text only, downward edit and cancellation remain lo
 
 test('native touch hold-up selects drag, subsequent up-down moves preserve drag and persist order', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-  const page = await context.newPage(); await page.goto('/');
-  await expect.poll(() => page.evaluate(() => Boolean(window.__voiceListClient?.document))).toBe(true);
+  const page = await context.newPage(); await openList(page);
   await page.evaluate(() => { window.__voiceTest = { phrase: '' }; });
   const stamp = Date.now(); const first = await add(page, `Drag first ${stamp}`); const second = await add(page, `Drag second ${stamp}`);
   const firstId = await first.getAttribute('data-id'), secondId = await second.getAttribute('data-id');
@@ -255,8 +261,7 @@ test('native touch hold-up selects drag, subsequent up-down moves preserve drag 
 
 test('native touch down frames transcript until release and Send; deeper down cancels; pre-hold scroll stays native', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-  const page = await context.newPage(); await page.goto('/');
-  await expect.poll(() => page.evaluate(() => Boolean(window.__voiceListClient?.document))).toBe(true);
+  const page = await context.newPage(); await openList(page);
   const row = await add(page, `Touch edit ${Date.now()}`); await row.scrollIntoViewIfNeeded();
   await page.evaluate(() => { window.__voiceTest = { phrase: 'сделай паузу' }; });
   const sent = []; page.on('request', request => { if (request.url().endsWith('/api/v2/input') && request.postDataJSON()?.text) sent.push(request.postDataJSON()); });
@@ -323,7 +328,7 @@ test('full-card drag moves collapsed descendants as one group with complete arra
 
 test('native drag cancel restores DOM without request; deliberate right shift nests on drop', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-  const page = await context.newPage(); await page.goto('/'); await expect.poll(() => page.evaluate(() => Boolean(window.__voiceListClient?.document))).toBe(true);
+  const page = await context.newPage(); await openList(page);
   const stamp = Date.now(), anchor = await add(page, `Nest anchor ${stamp}`), moving = await add(page, `Nest moving ${stamp}`);
   const anchorId = await anchor.getAttribute('data-id'), movingId = await moving.getAttribute('data-id');
   await moving.scrollIntoViewIfNeeded(); await page.evaluate(() => { window.__voiceTest = { phrase: '' }; });
