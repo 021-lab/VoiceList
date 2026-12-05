@@ -1,4 +1,5 @@
 import { BrowserASR } from '../../asr-browser.js';
+import { ServerASR, browserRecognitionBreaks } from '../../asr-server.js';
 import { MockASR } from '../../asr-mock.js';
 import { deadlineDaysLabel, deadlineFromToday } from '../../task-deadline.js';
 import { GestureController } from './gesture-controller.js';
@@ -12,6 +13,7 @@ const asrErrors = {
   denied: 'Нет доступа к микрофону — разрешите его в настройках сайта',
   microphone: 'Микрофон не отвечает — проверьте, что он подключён и не занят другим приложением',
   network: 'Распознавание не ответило — проверьте сеть',
+  server: 'Сервер не распознал речь — попробуйте ещё раз',
   silence: 'Речь не расслышана — попробуйте ещё раз',
   timeout: 'Речь не расслышана — попробуйте ещё раз',
   aborted: 'Распознавание прервалось — попробуйте ещё раз'
@@ -49,7 +51,11 @@ export class Client {
     this.socketRetryTimer = null;
     // Recognition keeps listening this long after release, so the last words are not cut off.
     this.voiceTailMs = voiceTailMs;
-    this.asrFactory = asrFactory || (() => this.win.__voiceTest ? new MockASR(this.win.__voiceTest) : new BrowserASR());
+    // Safari and every browser on iPhone hear only the first phrase with the built-in recognizer,
+    // so there the held phrase is recorded and recognised on the server.
+    this.asrFactory = asrFactory || ((target) => this.win.__voiceTest ? new MockASR(this.win.__voiceTest)
+      : browserRecognitionBreaks(this.win.navigator?.userAgent) && ServerASR.supported(this.win) ? new ServerASR({ target: target?.taskId || null, fetchImpl: this.fetch })
+      : new BrowserASR());
     this.clientKey = this.readStorage('voicelist.v02.client') || this.win.crypto.randomUUID();
     this.writeStorage('voicelist.v02.client', this.clientKey);
     this.seq = Number(this.readStorage('voicelist.v02.seq') || 0);
@@ -661,7 +667,7 @@ export class Client {
     this.cancelVoice();
     // A voice still listening after release keeps its words but stops drawing the overlay.
     if (this.tailVoice?.live) { this.tailVoice.live = false; if (this.$('v02-transcript')) this.$('v02-transcript').hidden = true; }
-    const voice = { target, text: '', final: '', error: false, ready: false, shown: false, live: true, asr: this.asrFactory() };
+    const voice = { target, text: '', final: '', error: false, ready: false, shown: false, live: true, asr: this.asrFactory(target) };
     this.voice = voice;
     voice.asr.start({
       onReady: () => { voice.ready = true; this.drawVoice(voice); },
@@ -698,7 +704,7 @@ export class Client {
     const voice = this.voice; this.voice = null;
     if (!voice) return;
     voice.live = false;
-    voice.target.element.classList.remove('v02-voice-target'); void voice.asr.stop();
+    voice.target.element.classList.remove('v02-voice-target'); void (voice.asr.abort ? voice.asr.abort() : voice.asr.stop());
     if (voice.shown && this.$('v02-transcript')) this.$('v02-transcript').hidden = true;
   }
   async finishVoice(target, edit = false) {
@@ -711,6 +717,7 @@ export class Client {
     // Released: the next touch starts its own voice while this one hears the last words.
     this.voice = null; this.tailVoice = voice;
     if (this.voiceTailMs) await new Promise((resolve) => setTimeout(resolve, this.voiceTailMs));
+    if (voice.asr.hasInterim?.() === false && voice.live && this.$('v02-transcript')) this.$('v02-transcript').textContent = 'Распознаю…';
     await voice.asr.stop();
     const text = (voice.final || voice.text).trim();
     voice.target.element.classList.remove('v02-voice-target');
