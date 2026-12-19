@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-<meta name="preview-build-hash" content="v02-dd7018c40a8436f2">
+<meta name="preview-build-hash" content="v02-bcd68a7018a2f82c">
 <title>Список</title>
 <style>
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
@@ -1104,7 +1104,7 @@ header h1 { flex: 1; font-size: 20px; font-weight: 700; color: #1a1a2e; }
 </div>
 
 <script>
-window.__LIST_MANAGER_BUILD_HASH__ = "v02-dd7018c40a8436f2";
+window.__LIST_MANAGER_BUILD_HASH__ = "v02-bcd68a7018a2f82c";
 </script>
 <script>
 (() => {
@@ -2355,7 +2355,7 @@ button:focus-visible,a:focus-visible{outline:3px solid #007aff;outline-offset:3p
         const form = this.node("form", { className: "v02-grok-form" });
         const input = this.node("textarea", { id: "grok-input", placeholder: "\u0427\u0442\u043E \u043F\u043E\u0440\u0443\u0447\u0438\u0442\u044C \u0413\u0440\u043E\u043A\u0443?", "aria-label": "\u041F\u043E\u0440\u0443\u0447\u0435\u043D\u0438\u0435 \u0413\u0440\u043E\u043A\u0443" });
         const send = this.node("button", { id: "grok-send", type: "submit", className: "v02-primary" }, "\u0414\u0435\u043B\u0435\u0433\u0438\u0440\u043E\u0432\u0430\u0442\u044C \u0413\u0440\u043E\u043A\u0443");
-        const open2 = this.node("a", { id: "grok-open", className: "v02-grok-open", target: "_blank", rel: "noopener" }, "\u041E\u0442\u043A\u0440\u044B\u0442\u044C \u0432 \u0413\u0440\u043E\u043A\u0435");
+        const open2 = this.node("a", { id: "grok-open", className: "v02-grok-open" }, "\u041E\u0442\u043A\u0440\u044B\u0442\u044C \u0432 \u0413\u0440\u043E\u043A\u0435");
         const actions = this.node("div", { className: "v02-grok-actions" });
         actions.append(open2, send);
         form.append(input, actions);
@@ -3833,7 +3833,7 @@ class AudioProcessingWorklet extends AudioWorkletProcessor {
   async function bootstrap() {
     const client = new Client();
     window.__voiceListClient = client;
-    document.documentElement.dataset.previewBuildHash = false ? "v02-dev" : "v02-dd7018c40a8436f2";
+    document.documentElement.dataset.previewBuildHash = false ? "v02-dev" : "v02-bcd68a7018a2f82c";
     await client.connect();
     const $ = (id) => document.getElementById(id);
     const live = createLiveVoice({
