@@ -590,7 +590,9 @@ export class Client {
       const input = this.node('textarea', { id: 'grok-input', placeholder: 'Что поручить Гроку?', 'aria-label': 'Поручение Гроку' });
       const send = this.node('button', { id: 'grok-send', type: 'submit', className: 'v02-primary' }, 'Делегировать Гроку');
       // A deep link into the bot's app: the task goes into its field, the person sends it.
-      const open = this.node('a', { id: 'grok-open', className: 'v02-grok-open', target: '_blank', rel: 'noopener' }, 'Открыть в Гроке');
+      // Same window: a browser hands a grokbot:// link to the app from the page itself, while a
+      // new tab opened for it is often left blank and the app never starts.
+      const open = this.node('a', { id: 'grok-open', className: 'v02-grok-open' }, 'Открыть в Гроке');
       const actions = this.node('div', { className: 'v02-grok-actions' }); actions.append(open, send);
       form.append(input, actions);
       form.onsubmit = (event) => { event.preventDefault(); void this.delegateToGrok(); };

@@ -64,6 +64,7 @@ describe('the Grok block on the task card', () => {
     const open = document.getElementById('grok-open');
     expect(open.textContent).toBe('Открыть в Гроке');
     expect(open.getAttribute('href')).toBe('grokbot://app/v1/prompt?text=x');
+    expect(open.hasAttribute('target')).toBe(false);
     client.render(card({ configured: false, messages: [], link: null }));
     expect(open.hasAttribute('href')).toBe(false);
     expect(open.getAttribute('aria-disabled')).toBe('true');
