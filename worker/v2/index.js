@@ -35,7 +35,8 @@ export default {
     // The pages domain is a worker of its own: one page by id, or 404. Nothing below runs there.
     const page = await servePagesHost(request, env);
     if (page) return page;
-    if (url.pathname === '/health') return new Response('ok\n',{headers:{'Cache-Control':'no-store'}});
+    // Which build answers: the service name in a header, so a check can tell dev from prod.
+    if (url.pathname === '/health') return new Response('ok\n',{headers:{'Cache-Control':'no-store','X-VoiceList-Service':'vlist-v02'}});
     if (url.pathname === '/live-log') return new Response(LIVE_LOG_PAGE,{headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store'}});
     if (url.pathname === '/bench') return new Response(BENCH_PAGE,{headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store'}});
     if (['/','/index.html','/list-manager.html'].includes(url.pathname)) return new Response(LIST_MANAGER_HTML,{headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store'}});
