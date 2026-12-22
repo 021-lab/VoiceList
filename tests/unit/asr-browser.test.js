@@ -11,3 +11,12 @@ it('сообщает причину ошибки распознавателя с
     expect(seen).toEqual([code]);
   }
 });
+
+it('сообщает о готовности один раз, когда браузер реально начал слушать', () => {
+  const recognition = { start() {}, stop() {} };
+  let ready = 0;
+  new BrowserASR({ recognitionFactory: () => recognition }).start({ onReady: () => { ready += 1; }, onInterim() {}, onFinal() {}, onError() {} });
+  expect(ready).toBe(0);
+  recognition.onstart(); recognition.onaudiostart();
+  expect(ready).toBe(1);
+});

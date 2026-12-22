@@ -17,7 +17,7 @@ beforeEach(() => {
 });
 afterEach(() => { client?.disconnect(); vi.useRealTimers(); vi.restoreAllMocks(); });
 function create(fetcher) {
-  client = new Client({ document, storage: sessionStorage, pollMs: 0, fetch: fetcher || vi.fn(async () => response(documentTree())) });
+  client = new Client({ document, storage: sessionStorage, pollMs: 0, voiceTailMs: 0, fetch: fetcher || vi.fn(async () => response(documentTree())) });
   client.mount(); return client;
 }
 
@@ -94,6 +94,36 @@ describe('server component Client', () => {
     expect(document.getElementById('transcript-edit-input').value).toBe('купи хлеб');
     expect(document.querySelectorAll('.v02-toast')).toHaveLength(0);
   });
+  it('listens from the touch, shows «Говорите…» only once the microphone listens, and keeps listening a second after release', async () => {
+    vi.useFakeTimers();
+    const posts = [];
+    create(async (url, options) => { if (options?.method === 'POST') { posts.push(JSON.parse(options.body)); return response({ status: 'completed', requestId: 'e1' }); } return response(documentTree()); });
+    client.render(documentTree()); client.voiceTailMs = 1000;
+    let handlers, starts = 0, stopped = false;
+    client.asrFactory = () => ({ start: (h) => { handlers = h; starts += 1; }, stop: async () => { stopped = true; } });
+    const target = { id: 'task:one', taskId: 'one', element: document.querySelector('[data-id="one"]') };
+    client.prepareVoice(target);
+    handlers.onInterim('купить');
+    client.startVoice(target, { x: 100, y: 200 });
+    expect(starts).toBe(1);
+    const overlay = document.getElementById('v02-transcript');
+    expect(overlay.textContent).toBe('купить'); expect(overlay.dataset.state).toBe('starting');
+    handlers.onReady(); expect(overlay.dataset.state).toBe('recording');
+    const finished = client.finishVoice(target);
+    handlers.onFinal('купить молоко');
+    await vi.advanceTimersByTimeAsync(999); expect(stopped).toBe(false);
+    await vi.advanceTimersByTimeAsync(1); await finished;
+    expect(stopped).toBe(true); expect(posts[0].text).toBe('купить молоко');
+    vi.useRealTimers();
+  });
+  it('before the microphone listens the overlay says it is starting', () => {
+    create(async () => response(documentTree())).render(documentTree());
+    client.asrFactory = () => ({ start() {}, stop: async () => {} });
+    const target = { id: 'task:one', element: document.querySelector('[data-id="one"]') };
+    client.startVoice(target, { x: 100, y: 200 });
+    expect(document.getElementById('v02-transcript').textContent).toBe('Включаю микрофон…');
+    client.cancelVoice();
+  });
   it('downward edit keeps transcript local until Send, Cancel sends nothing', async () => {
     const fetcher = vi.fn(async () => response(documentTree())); create(fetcher).render(documentTree());
     client.asrFactory = () => new MockASR({ phrase: 'исправь задачу' });
@@ -149,7 +179,7 @@ describe('server component Client', () => {
 describe('exclusive gesture state machine', () => {
   function make() {
     vi.useFakeTimers();
-    const callbacks = Object.fromEntries(['startVoice', 'finishVoice', 'cancelVoice', 'editVoice', 'drag', 'swipe', 'tap'].map(k => [k, vi.fn()]));
+    const callbacks = Object.fromEntries(['prepareVoice', 'startVoice', 'finishVoice', 'cancelVoice', 'editVoice', 'drag', 'swipe', 'tap'].map(k => [k, vi.fn()]));
     return { callbacks, gesture: new GestureController(callbacks) };
   }
   it('hold then release sends one final voice input', async () => {
@@ -167,6 +197,13 @@ describe('exclusive gesture state machine', () => {
     expect(callbacks.editVoice).toHaveBeenCalledOnce();
     callbacks.editVoice.mockClear(); gesture.begin({ x: 0, y: 100 }, {}); vi.advanceTimersByTime(301); gesture.move({ x: 0, y: 250 }); await gesture.end();
     expect(callbacks.editVoice).not.toHaveBeenCalled(); expect(callbacks.finishVoice).not.toHaveBeenCalled(); expect(callbacks.cancelVoice).toHaveBeenCalledOnce();
+  });
+  it('touch prepares the microphone; tap and swipe drop it', async () => {
+    const { gesture, callbacks } = make();
+    gesture.begin({ x: 0, y: 100 }, {}); expect(callbacks.prepareVoice).toHaveBeenCalledOnce();
+    await gesture.end(); expect(callbacks.cancelVoice).toHaveBeenCalledOnce(); expect(callbacks.tap).toHaveBeenCalledOnce();
+    gesture.begin({ x: 0, y: 100 }, {}); gesture.move({ x: 40, y: 100 }); expect(callbacks.cancelVoice).toHaveBeenCalledTimes(2);
+    gesture.cancel(); gesture.begin({ x: 0, y: 100 }, {}); gesture.move({ x: 0, y: 130 }); expect(callbacks.cancelVoice).toHaveBeenCalledTimes(3);
   });
   it('ordinary scrolling cancels pending hold without opening microphone', () => {
     const { gesture, callbacks } = make(); gesture.begin({ x: 0, y: 100 }, {}); gesture.move({ x: 0, y: 120 }); vi.advanceTimersByTime(400);

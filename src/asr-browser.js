@@ -53,6 +53,9 @@ class BrowserASR {
         handlers.onInterim(interim);
       }
     };
+    // The indicator shows only once the microphone really listens: words before it are lost.
+    let ready = false;
+    recognition.onstart = recognition.onaudiostart = () => { if (!ready) { ready = true; handlers.onReady?.(); } };
     recognition.onerror = (event) => {
       const code = ERROR_CODES[event.error] || 'aborted';
       handlers.onError(code);
