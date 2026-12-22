@@ -12,6 +12,9 @@ import { LiveHost } from './live-host.js';
 import { GeminiHost } from './gemini-host.js';
 import { GrokThreads, GrokDelegation, withGrok } from './grok.js';
 import { GrokPages } from './grok-pages.js';
+import { callWebhook } from './grok.js';
+import { AgentTasks, builtinTools } from './agent-tasks.js';
+import { GatewayClients, TaskDialog, searchTasks, listTasks, taskSummary, taskText, delegationBody, dialogView, childrenOf, STATUSES, MAX_LINE } from './gateway.js';
 import {
   LiveSettings, VOICE_PROMPT_KEY, BACKEND_PROMPT_KEY, BACKEND_MODEL_KEY, REASONING_KEY,
   GEMINI_PROMPT_KEY, GEMINI_MODEL_KEY, CORRECTION_MODEL_KEY, PROMPT_HISTORY_KEY, DEFAULT_CORRECTION_MODEL
@@ -48,6 +51,13 @@ export class ListDocumentDO extends Agent {
       readItems: async () => this.runtime.graph.read().items,
       log: (event, options) => this.liveLog.append(event, options),
       changed: () => { this.grokThreads.touch(); this.broadcastState(); }
+    });
+    this.gwClients = new GatewayClients({ sql: this.ctx.storage.sql });
+    this.gwDialog = new TaskDialog({ sql: this.ctx.storage.sql });
+    this.agentTasks = new AgentTasks({
+      sql: this.ctx.storage.sql,
+      tools: builtinTools({ readSourceTask: async id => taskText(this.runtime.graph.read().items, id) }),
+      onAccepted: (task, fields) => this.agentAnswered(task, fields)
     });
     this.initializeRuntime(this.runtimeStorage.load());
     // Durable wake-up recovers the append/enqueue gap or an exhausted SDK queue retry.
@@ -424,6 +434,163 @@ export class ListDocumentDO extends Agent {
   }
   async getOpenAISystemPrompt() { return await this.ctx.storage.get('voicelist.openai-system-prompt.v1') || ''; }
   async configureOpenAISystemPrompt(prompt) { await this.ctx.storage.put('voicelist.openai-system-prompt.v1',prompt); return true; }
+  // ---------- «Задачи» Гейтвея (docs/Gateway-Tasks.md) ----------
+  gwItems() { return this.runtime.graph.read().items; }
+  gwCheckClient(key) { return this.gwClients.check(key); }
+  gwIssueClient(body) { return this.gwClients.issue(body); }
+  gwRevokeClient(name) { return this.gwClients.revoke(name); }
+  gwListClients() { return this.gwClients.list(); }
+  gwAgentsByTask() {
+    const map = new Map();
+    for (const row of this.ctx.storage.sql.exec('SELECT id, source_task, agent FROM agent_tasks WHERE source_task IS NOT NULL ORDER BY created_at').toArray())
+      map.set(row.source_task, { id: row.id, agent: row.agent, status: this.agentTasks.status(row.id) });
+    return map;
+  }
+  gwListTasks(query = {}) {
+    const items = this.gwItems();
+    const tasks = listTasks(items, { all: query.all === '1' || Boolean(query.q), dialog: this.gwDialog.counts(), agents: this.gwAgentsByTask() });
+    return { revision: this.runtime.graph.revision, ...(query.q ? { query: query.q, tasks: searchTasks(tasks, query.q) } : { tasks }) };
+  }
+  /** Which task the person is talking about now: the one they tapped. A line said without a
+   *  task goes to it. */
+  async gwSetFocus(client, taskId) {
+    if (taskId && !this.gwItems().some(item => item.id === taskId)) return { status: 404, body: { error: 'Задача не найдена' } };
+    const focus = taskId ? { taskId, at: new Date().toISOString() } : null;
+    if (focus) await this.ctx.storage.put('gw.focus.' + client, focus); else await this.ctx.storage.delete('gw.focus.' + client);
+    return { status: 200, body: { focus } };
+  }
+  async gwFocus(client) { return { focus: await this.ctx.storage.get('gw.focus.' + client) || null }; }
+  async gwSayFocused(body, client) {
+    const focus = await this.ctx.storage.get('gw.focus.' + client);
+    if (!focus) return { status: 409, body: { error: 'Нет задачи в фокусе: нажми на задачу' } };
+    const result = await this.gwSay(focus.taskId, body, client);
+    return result.status === 201 ? { status: 201, body: { ...result.body, taskId: focus.taskId } } : result;
+  }
+  gwReadAnswer(requestId) {
+    const entry = this.runtime.journal.get(requestId);
+    if (!entry) return { state: 'lost', text: 'Ответ потерян' };
+    const receipt = this.runtime.receipt(entry);
+    const action = receipt.actions[0] || this.runtime.journal.action(entry);
+    if (receipt.status !== 'completed') return { state: 'thinking', text: '' };
+    if (receipt.error || action.status === 'failed') return { state: 'failed', text: 'Не получилось: ' + (receipt.error?.message || action.error?.message || 'ошибка агента') };
+    const text = action.answer || (action.status === 'applied' ? 'Сделано: ' + action.label : action.label) || 'Готово';
+    return { state: action.status, text, at: action.createdAt };
+  }
+  gwTask(id, host) {
+    const items = this.gwItems();
+    const item = items.find(entry => entry.id === id);
+    if (!item) return { status: 404, body: { error: 'Задача не найдена' } };
+    const agents = this.agentTasks.bySource(id).map(agentId => {
+      const task = this.agentTasks.get(agentId);
+      return { id: agentId, agent: task.agent, url: `${host}/t/${agentId}`, status: this.agentTasks.status(agentId), createdAt: task.created_at };
+    });
+    return { status: 200, body: {
+      revision: this.runtime.graph.revision,
+      task: taskSummary(items, item),
+      subtasks: childrenOf(items, id).filter(child => child.status !== 'Archive').map(child => taskSummary(items, child)),
+      dialog: dialogView(this.gwDialog.rows(id), requestId => this.gwReadAnswer(requestId)),
+      agents
+    } };
+  }
+  async gwCommand(command, client) {
+    const ack = await this.port.applyCommand({ ...command, source: 'gw:' + client }, { message: { clientKey: 'gw:' + client + ':' + crypto.randomUUID(), seq: 1 } });
+    this.broadcastState();
+    return ack;
+  }
+  async gwCreateTask(body, client) {
+    const title = typeof body?.title === 'string' ? body.title.trim() : '';
+    if (!title) return { status: 400, body: { error: 'title: обязательное название' } };
+    if (body.status !== undefined && !STATUSES.includes(body.status)) return { status: 400, body: { error: 'status: ' + STATUSES.join(', ') } };
+    const parentId = body.parentId || null;
+    if (parentId && !this.gwItems().some(item => item.id === parentId)) return { status: 404, body: { error: 'Родитель не найден' } };
+    const before = new Set(this.gwItems().map(item => item.id));
+    const ack = await this.gwCommand(parentId
+      ? { command: 'addChild', actId: parentId, actType: 'task', payload: { title, ...(body.status ? { status: body.status } : {}) } }
+      : { command: 'addItem', actId: 'list', payload: { title, ...(body.status ? { status: body.status } : {}) } }, client);
+    if (ack?.status !== 'applied') return { status: 400, body: { error: ack?.reason || 'Не создана' } };
+    const created = this.gwItems().find(item => !before.has(item.id));
+    // addItem keeps its own default status; a requested one is set as a second, journalled step.
+    if (created && body.status && created.status !== body.status) await this.gwCommand({ command: 'setStatus', actId: created.id, actType: 'task', payload: { status: body.status } }, client);
+    return { status: 201, body: { id: created?.id || ack.id || null } };
+  }
+  async gwUpdateTask(id, body, client) {
+    const item = this.gwItems().find(entry => entry.id === id);
+    if (!item) return { status: 404, body: { error: 'Задача не найдена' } };
+    const commands = [];
+    if (body?.title !== undefined) { const title = String(body.title).trim(); if (!title) return { status: 400, body: { error: 'title: не пустое' } }; commands.push({ command: 'editItem', payload: { title } }); }
+    if (body?.status !== undefined) { if (!STATUSES.includes(body.status)) return { status: 400, body: { error: 'status: ' + STATUSES.join(', ') } }; commands.push({ command: 'setStatus', payload: { status: body.status } }); }
+    if (body?.deadline !== undefined) { if (!/^\d{4}-\d{2}-\d{2}$/.test(body.deadline || '')) return { status: 400, body: { error: 'deadline: YYYY-MM-DD' } }; commands.push({ command: 'setDeadline', payload: { deadline: body.deadline } }); }
+    if (body?.parentId !== undefined) commands.push({ command: 'setParent', payload: { parentId: body.parentId || null } });
+    if (!commands.length) return { status: 400, body: { error: 'нечего менять: title, status, deadline, parentId' } };
+    const results = [];
+    for (const command of commands) {
+      const ack = await this.gwCommand({ ...command, actId: id, actType: 'task' }, client);
+      results.push({ command: command.command, status: ack?.status || 'failed', ...(ack?.reason ? { reason: ack.reason } : {}) });
+    }
+    return { status: results.every(result => result.status === 'applied') ? 200 : 400, body: { results } };
+  }
+  /** A person's line to a task. While an external agent holds the task the line goes to it;
+   *  otherwise to the list's own agent, which reads it with the task as context. */
+  async gwSay(id, body, client) {
+    const text = typeof body?.text === 'string' ? body.text.trim() : '';
+    if (!text) return { status: 400, body: { error: 'text: пустая реплика' } };
+    if ([...text].length > MAX_LINE) return { status: 400, body: { error: 'text: до 4000 символов' } };
+    if (!this.gwItems().some(item => item.id === id)) return { status: 404, body: { error: 'Задача не найдена' } };
+    const to = body.to === 'assistant' || body.to === 'agent' ? body.to : (this.agentTasks.bySource(id).length ? 'agent' : 'assistant');
+    if (to === 'agent') {
+      const agentTask = this.agentTasks.bySource(id).at(-1);
+      if (!agentTask) return { status: 409, body: { error: 'Задача не поручена агенту' } };
+      const added = this.agentTasks.addMessage(agentTask, text);
+      if (added.status !== 201) return added;
+      const n = this.gwDialog.add({ taskId: id, role: 'user', text, client, agentTask });
+      this.broadcastState();
+      return { status: 201, body: { n, to } };
+    }
+    const receipt = await this.submit({
+      key: { clientKey: 'gw:' + client + ':' + crypto.randomUUID(), seq: 1 },
+      context: { elementId: 'task:' + id, view: 'edit', revision: this.runtime.graph.revision },
+      text
+    });
+    const n = this.gwDialog.add({ taskId: id, role: 'user', text, client, requestId: receipt.requestId });
+    return { status: 201, body: { n, to, requestId: receipt.requestId } };
+  }
+  /** Hand the task to an external agent: an agent task by the spec, its page and link. */
+  async gwDelegate(id, body, client, host) {
+    const items = this.gwItems();
+    if (!items.some(item => item.id === id)) return { status: 404, body: { error: 'Задача не найдена' } };
+    const note = typeof body?.note === 'string' ? body.note.trim().slice(0, MAX_LINE) : '';
+    const agent = typeof body?.agent === 'string' && /^[\p{L}\p{N} _-]{1,40}$/u.test(body.agent) ? body.agent : null;
+    const created = this.agentTasks.create(delegationBody(items, id, note), { sourceTask: id, agent, client });
+    if (created.status !== 201) return created;
+    const agentId = created.body.id, url = `${host}/t/${agentId}`, page = this.agentTasks.page(agentId, host);
+    this.gwDialog.add({ taskId: id, role: 'system', text: 'Поручено агенту' + (agent ? ` «${agent}»` : ''), client, agentTask: agentId });
+    let delivery = { status: 'manual' };
+    if (this.env.AGENT_WEBHOOK_URL && this.env.AGENT_WEBHOOK_KEY) {
+      const result = await callWebhook({ url: this.env.AGENT_WEBHOOK_URL, key: this.env.AGENT_WEBHOOK_KEY, body: { kind: 'gateway.agent-task', agent, url, page } });
+      delivery = { status: result.ok ? 'sent' : 'failed', ...(result.ok ? {} : { error: result.error }) };
+    }
+    this.broadcastState();
+    return { status: 201, body: { id: agentId, url, page, delivery } };
+  }
+  async agentAnswered(task, fields) {
+    if (!task.source_task) return;
+    this.gwDialog.add({ taskId: task.source_task, role: 'agent', text: String(fields.text ?? JSON.stringify(fields)), client: task.agent || 'agent', agentTask: task.id });
+    if (fields.done === 'да') {
+      const item = this.gwItems().find(entry => entry.id === task.source_task);
+      if (item && !['Done', 'Archive'].includes(item.status)) await this.gwCommand({ command: 'setStatus', actId: item.id, actType: 'task', payload: { status: 'Done' } }, 'agent');
+    }
+    this.broadcastState();
+  }
+  agentCreate(body, client) { return this.agentTasks.create(body, { client }); }
+  agentRequest(request) { return this.agentTasks.agentRequest({ ...request, query: new URLSearchParams(request.rawQuery || '') }); }
+  agentAddMessage(id, text) {
+    const result = this.agentTasks.addMessage(id, text);
+    const task = this.agentTasks.get(id);
+    if (result.status === 201 && task?.source_task) this.gwDialog.add({ taskId: task.source_task, role: 'user', text: text.trim(), client: 'api', agentTask: id });
+    return result;
+  }
+  agentRead(id, host) { return this.agentTasks.read(id, host); }
+  agentChatAnswer(id, raw, meta) { return this.agentTasks.chatAnswer(id, raw, meta); }
   getTaskTree() { return taskTreeFromItems(this.runtime.graph.read().items); }
   getTaskFrontier() { return taskFrontierFromItems(this.runtime.graph.read().items); }
   getTaskTitleTreeText() { return this.port.getTaskTitleTreeText(); }

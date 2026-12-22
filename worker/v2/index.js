@@ -10,6 +10,7 @@ import { readBoundedJson } from './model.js';
 import { bearer, readBoundedText, sameToken, REPLY_LIMIT_BYTES } from './grok.js';
 import { servePagesHost, readPageBody, isPageId } from './grok-pages.js';
 import { safeError, fail } from '../../src/v2/domain/contracts.js';
+import { handleGateway, isGatewayPath } from './gateway-routes.js';
 export { ListDocumentDO };
 const json = (data,status=200) => Response.json(data,{status,headers:{'Cache-Control':'no-store'}});
 /** Which object holds the document, and where it lives.
@@ -45,6 +46,8 @@ export default {
       if (url.pathname.startsWith('/api/v2/') && !request.headers.get('Content-Type')?.includes('application/json')) return json({error:'JSON required'},415);
     }
     try {
+      // «Задачи» Гейтвея, агенты и Дашборд: docs/Gateway-Tasks.md.
+      if (isGatewayPath(url.pathname)) return await handleGateway(request, url, env, () => documentStub(env));
       if (!['/ws','/mcp','/reset'].includes(url.pathname) && !url.pathname.startsWith('/api/')) return missing();
       if (url.pathname === '/mcp' && !isMcpHostAllowed(request,env)) return missing();
       const stub = await documentStub(env);
