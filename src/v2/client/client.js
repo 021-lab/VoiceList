@@ -258,7 +258,7 @@ export class Client {
     return this.deliver(body, { awaitingResult });
   }
   savePending() { this.writeStorage('voicelist.v02.pending', JSON.stringify([...this.pending.values()])); }
-  async deliver(body, { awaitingResult = false } = {}) {
+  async deliver(body, { awaitingResult = false, retried = false } = {}) {
     // A resend from flush() while the first request is still out would be the same command
     // twice on the wire; the server dedupes it, but each copy costs a round trip.
     if (this.inFlight.has(body.key.seq)) return null;
@@ -274,6 +274,14 @@ export class Client {
       if (!(awaitingResult && receipt.status === 'accepted')) await this.loadDocument();
       return receipt;
     } catch (error) {
+      // Words spoken at a task are not lost because the list moved on under them: they are
+      // sent again against the list as it is now, and so reach the task's log.
+      if (error.status === 409 && !retried && body.text && body.context.elementId.startsWith('task:')) {
+        await this.loadDocument();
+        body.context = { ...body.context, revision: this.document.revision };
+        this.inFlight.delete(body.key.seq);
+        return this.deliver(body, { awaitingResult, retried: true });
+      }
       if (error.status >= 400 && error.status < 500) { this.pending.delete(body.key.seq); this.savePending(); }
       this.showToast(error.message || 'Не удалось отправить. Повторим после подключения.');
       throw error;
