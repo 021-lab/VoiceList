@@ -161,7 +161,8 @@ export function geminiFunctionDeclarations(tools = LIVE_TOOLS) {
       if (BLOCKING_TOOLS.has(tool.name) && tool !== SHOW_TOOL) parameters.properties = { ...parameters.properties, heard: HEARD_ARGUMENT };
       return {
         name: tool.name,
-        description: tool.description,
+        // Next to showTasks the plain «прочитать фронтир» caught «покажи фронтир» as well.
+        description: tool.name === 'getFrontier' ? `${tool.description} Только чтобы ответить голосом: на «покажи фронтир» вызывай showTasks.` : tool.description,
         behavior: BLOCKING_TOOLS.has(tool.name) || tool === SHOW_TOOL ? 'BLOCKING' : 'NON_BLOCKING',
         parameters
       };
