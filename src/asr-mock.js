@@ -24,6 +24,7 @@ class MockASR {
       return false;
     }
     this.started = true;
+    handlers.onReady?.();
     return true;
   }
 
