@@ -40,4 +40,17 @@ describe('task log', () => {
     expect(log.total).toBe(1);
     expect(log.entries[0].lines.map(line => line.kind)).toEqual(['said', 'heard', 'command']);
   });
+
+  it('shows only its own change when one Gemini Live phrase changed several tasks', async () => {
+    const runtime = runtimeWith();
+    const phrase = await runtime.recordSpeech({ role: 'user', text: 'из лета на Бангкок', source: 'gemini-live', sessionId: 's' });
+    const add = (title, seq) => runtime.executeAndWait({ key: { clientKey: 'g', seq }, context: { elementId: 'app', view: 'list', revision: runtime.graph.revision, actionId: phrase.requestId },
+      command: { command: 'addItem', actId: 'list', actType: 'list', payload: { title }, source: 'gemini-live', transcript: title } });
+    await add('Консульство', 1);
+    const tickets = await add('Билеты', 2);
+    await runtime.recordSpeech({ role: 'assistant', text: 'Done.', source: 'gemini-live', sessionId: 's', answers: phrase.requestId });
+    const [entry] = logOf(runtime, tickets.target).entries;
+    expect(entry.lines.map(line => line.kind)).toEqual(['heard', 'command']);
+    expect(entry.lines[0].text).toBe('Билеты');
+  });
 });

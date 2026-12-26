@@ -17,11 +17,36 @@ const modelName = (entry) => {
   return sourceOf(entry) === 'gpt-live' ? 'GPT-Live' : 'Gemini';
 };
 
-function concerns(entry, taskId, technical) {
-  if (entry.context?.elementId === 'task:' + taskId) return true;
-  const commands = entry.commands || (entry.command ? [entry.command] : []);
-  if (commands.some(command => command.actId === taskId)) return true;
-  return (technical.executor?.[entry.id]?.outcomes || []).some(outcome => outcome.target === taskId);
+const commandsOf = (entry) => entry.commands || (entry.command ? [entry.command] : []);
+const atCard = (entry, taskId) => entry.context?.elementId === 'task:' + taskId;
+
+/** Whether the command at this place in the entry named the task or made it. */
+const touches = (command, index, entry, taskId, technical) =>
+  command.actId === taskId || technical.executor?.[entry.id]?.outcomes?.[index]?.target === taskId;
+
+const concerns = (entry, taskId, technical) =>
+  atCard(entry, taskId) || commandsOf(entry).some((command, index) => touches(command, index, entry, taskId, technical));
+
+/** The lines of one chain that belong to this card.
+ *
+ *  A phrase spoken at the card is all about it. Elsewhere one chain can change several tasks:
+ *  Gemini Live hangs every call on the last phrase it transcribed. Then only the commands on
+ *  this task are shown, and the chain's speech only when nothing in it went to another task,
+ *  since there is no telling which of the words were about which. */
+function cardLines(chain, taskId, journal, describe) {
+  if (chain.some(entry => atCard(entry, taskId))) return chain.flatMap(entry => lines(entry, journal, describe));
+  const technical = journal.technical;
+  const mixed = chain.some(entry => commandsOf(entry).some((command, index) =>
+    !['rollbackAction', 'undo'].includes(command.command) && !touches(command, index, entry, taskId, technical)));
+  if (!mixed) return chain.flatMap(entry => lines(entry, journal, describe));
+  return chain.flatMap(entry => {
+    if (entry.kind === 'speech') return [];
+    const own = commandsOf(entry).filter((command, index) => touches(command, index, entry, taskId, technical));
+    if (!own.length) return [];
+    if (entry.kind === 'ui') return lines(entry, journal, describe);
+    // A typed or held phrase is one utterance, so it stays; the other tasks' commands do not.
+    return [{ kind: 'said', who: 'Вы', text: entry.text }, ...own.map(command => ({ kind: 'command', who: modelName(entry), ...describe(entry, command) }))];
+  });
 }
 
 function lines(entry, journal, describe) {
@@ -64,7 +89,7 @@ export function taskLog(journal, taskId, describe) {
     at: chain[0].at,
     rolledBack: Boolean(journal.technical.undoneEntries?.[rootId]),
     // The same remark heard by several commands is said once.
-    lines: chain.flatMap(entry => lines(entry, journal, describe))
+    lines: cardLines(chain, taskId, journal, describe)
       .filter((line, index, all) => line.kind !== 'heard' || all.findIndex(other => other.kind === 'heard' && other.text === line.text) === index)
   }));
   return clone({ total: chains.length, entries });
