@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-<meta name="preview-build-hash" content="v02-ff2987d24b85868b">
+<meta name="preview-build-hash" content="v02-7c41ebaf2b49e332">
 <title>Список</title>
 <style>
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
@@ -1104,7 +1104,7 @@ header h1 { flex: 1; font-size: 20px; font-weight: 700; color: #1a1a2e; }
 </div>
 
 <script>
-window.__LIST_MANAGER_BUILD_HASH__ = "v02-ff2987d24b85868b";
+window.__LIST_MANAGER_BUILD_HASH__ = "v02-7c41ebaf2b49e332";
 </script>
 <script>
 (() => {
@@ -1698,6 +1698,11 @@ window.__LIST_MANAGER_BUILD_HASH__ = "v02-ff2987d24b85868b";
 .task-page-subtask{cursor:pointer}.v02-action-label{font-weight:600}.action-log-row{cursor:pointer}.list-item-wrapper{touch-action:pan-y}
 button:focus-visible,a:focus-visible{outline:3px solid #007aff;outline-offset:3px}.v02-action-page small{color:#555}
 @media(max-width:520px){.v02-action-body{padding:16px 12px 28px}.v02-journal-record{border-radius:14px;padding-right:13px}.v02-command-field{grid-template-columns:1fr;gap:3px}.v02-correction-form{align-items:stretch;flex-direction:column}.v02-correction-form button{align-self:flex-end}}
+.v02-task-log{margin-top:20px}.v02-task-log h3{margin:0 0 10px;font-size:17px}.v02-task-log-list{display:flex;flex-direction:column;gap:10px}
+.v02-task-log-row{background:#fff;border-radius:14px;padding:11px 14px;cursor:pointer;display:grid;gap:5px;font-size:15px;line-height:1.4;overflow-wrap:anywhere}
+.v02-task-log-time,.v02-task-log-empty{font-size:12px;color:#8e8e93}.v02-task-log-who{font-weight:700}
+.v02-task-log-line[data-kind=said]{background:#e7f1ff;border-radius:10px;padding:8px 10px}.v02-task-log-line[data-kind=note]{color:#8e8e93}.v02-task-log-line[data-kind=error]{color:#9b2020}
+.v02-task-log-field{color:#4d5968;font-size:13px}
 .v02-grok{margin-top:20px;background:#fff;border-radius:14px;padding:14px}.v02-grok h3{margin:0 0 10px;font-size:17px}
 .v02-grok-thread{display:flex;flex-direction:column;gap:10px}.v02-grok-message{padding:9px 12px;border-radius:12px;background:#f0f2f5}
 .v02-grok-message[data-role=grok]{background:#eef5ff}.v02-grok-message[data-role=system]{background:none;padding:0 4px;color:#8e8e93}
@@ -2046,7 +2051,7 @@ button:focus-visible,a:focus-visible{outline:3px solid #007aff;outline-offset:3p
     savePending() {
       this.writeStorage("voicelist.v02.pending", JSON.stringify([...this.pending.values()]));
     }
-    async deliver(body, { awaitingResult = false } = {}) {
+    async deliver(body, { awaitingResult = false, retried = false } = {}) {
       if (this.inFlight.has(body.key.seq)) return null;
       this.inFlight.add(body.key.seq);
       try {
@@ -2059,6 +2064,12 @@ button:focus-visible,a:focus-visible{outline:3px solid #007aff;outline-offset:3p
         if (!(awaitingResult && receipt.status === "accepted")) await this.loadDocument();
         return receipt;
       } catch (error) {
+        if (error.status === 409 && !retried && body.text && body.context.elementId.startsWith("task:")) {
+          await this.loadDocument();
+          body.context = { ...body.context, revision: this.document.revision };
+          this.inFlight.delete(body.key.seq);
+          return this.deliver(body, { awaitingResult, retried: true });
+        }
         if (error.status >= 400 && error.status < 500) {
           this.pending.delete(body.key.seq);
           this.savePending();
@@ -2482,7 +2493,44 @@ button:focus-visible,a:focus-visible{outline:3px solid #007aff;outline-offset:3p
         row.onclick = () => this.navigate("edit", { taskId: child.id || child.taskId });
         children.append(row);
       }
+      this.renderTaskLog(p);
       this.renderGrok(p);
+    }
+    /** Everything said about this task and what the model did with it, newest first. A tap opens
+     *  the action, where it can be corrected or rolled back; a hold speaks about it. */
+    renderTaskLog(p) {
+      let section = this.$("task-page-log");
+      if (!section) {
+        section = this.node("section", { id: "task-page-log", className: "v02-task-log" });
+        section.append(this.node("h3", {}, "\u041B\u043E\u0433 \u0437\u0430\u0434\u0430\u0447\u0438"), this.node("div", { id: "task-log-list", className: "v02-task-log-list" }));
+        this.$("task-page").querySelector(".task-page-body").append(section);
+      }
+      section.hidden = !p.log;
+      const list = this.$("task-log-list");
+      list.replaceChildren();
+      if (!p.log) return;
+      if (!p.log.entries.length) list.append(this.node("div", { className: "v02-task-log-empty" }, "\u041F\u043E\u043A\u0430 \u043F\u0443\u0441\u0442\u043E. \u0423\u0434\u0435\u0440\u0436\u0438\u0432\u0430\u0439\u0442\u0435 \u0437\u0430\u0434\u0430\u0447\u0443 \u0438 \u0433\u043E\u0432\u043E\u0440\u0438\u0442\u0435."));
+      for (const item of p.log.entries) {
+        const row = this.node("div", { className: "v02-task-log-row", "data-log-id": item.actionId, "data-component-id": `action:${item.actionId}`, tabIndex: 0, role: "button" });
+        row.append(this.node("div", { className: "v02-task-log-time" }, [grokTime(item.at), item.rolledBack ? "\u041E\u0442\u043C\u0435\u043D\u0435\u043D\u043E" : ""].filter(Boolean).join(" \xB7 ")));
+        for (const line of item.lines) {
+          const block = this.node("div", { className: `v02-task-log-line`, "data-kind": line.kind });
+          if (line.kind === "command") {
+            block.append(this.node("span", { className: "v02-task-log-who" }, `${line.who}: ${line.actionLabel}`), this.node("span", {}, ` \xB7 ${line.targetLabel}`));
+            for (const field of line.fields) block.append(this.node("div", { className: "v02-task-log-field" }, `${field.label}: ${field.value}`));
+          } else {
+            if (line.who) block.append(this.node("span", { className: "v02-task-log-who" }, line.kind === "heard" ? `${line.who} \u043F\u043E\u043D\u044F\u043B\u0430: ` : `${line.who}: `));
+            block.append(this.dom.createTextNode(line.text));
+          }
+          row.append(block);
+        }
+        row.onclick = () => this.navigate("action", { actionId: item.actionId });
+        row.onkeydown = (event) => {
+          if (event.key === "Enter") row.click();
+        };
+        list.append(row);
+      }
+      if (p.log.total > p.log.entries.length) list.append(this.node("div", { className: "v02-task-log-empty" }, `\u041F\u043E\u043A\u0430\u0437\u0430\u043D\u044B \u043F\u043E\u0441\u043B\u0435\u0434\u043D\u0438\u0435 ${p.log.entries.length} \u0438\u0437 ${p.log.total}`));
     }
     /** Under a frontier task: the last word of its Grok thread. A tap opens the card on it. */
     renderGrokSummary(taskId, summary) {
@@ -4030,7 +4078,7 @@ class AudioProcessingWorklet extends AudioWorkletProcessor {
   async function bootstrap() {
     const client = new Client({ view: "frontier" });
     window.__voiceListClient = client;
-    document.documentElement.dataset.previewBuildHash = false ? "v02-dev" : "v02-ff2987d24b85868b";
+    document.documentElement.dataset.previewBuildHash = false ? "v02-dev" : "v02-7c41ebaf2b49e332";
     await client.connect();
     const $ = (id) => document.getElementById(id);
     const live = createLiveVoice({

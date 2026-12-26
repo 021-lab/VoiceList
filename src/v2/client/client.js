@@ -600,7 +600,41 @@ export class Client {
       row.append(this.node('span', {}, child.title), this.node('small', {}, child.status));
       row.onclick = () => this.navigate('edit', { taskId: child.id || child.taskId }); children.append(row);
     }
+    this.renderTaskLog(p);
     this.renderGrok(p);
+  }
+  /** Everything said about this task and what the model did with it, newest first. A tap opens
+   *  the action, where it can be corrected or rolled back; a hold speaks about it. */
+  renderTaskLog(p) {
+    let section = this.$('task-page-log');
+    if (!section) {
+      section = this.node('section', { id: 'task-page-log', className: 'v02-task-log' });
+      section.append(this.node('h3', {}, 'Лог задачи'), this.node('div', { id: 'task-log-list', className: 'v02-task-log-list' }));
+      this.$('task-page').querySelector('.task-page-body').append(section);
+    }
+    section.hidden = !p.log;
+    const list = this.$('task-log-list'); list.replaceChildren();
+    if (!p.log) return;
+    if (!p.log.entries.length) list.append(this.node('div', { className: 'v02-task-log-empty' }, 'Пока пусто. Удерживайте задачу и говорите.'));
+    for (const item of p.log.entries) {
+      const row = this.node('div', { className: 'v02-task-log-row', 'data-log-id': item.actionId, 'data-component-id': `action:${item.actionId}`, tabIndex: 0, role: 'button' });
+      row.append(this.node('div', { className: 'v02-task-log-time' }, [grokTime(item.at), item.rolledBack ? 'Отменено' : ''].filter(Boolean).join(' · ')));
+      for (const line of item.lines) {
+        const block = this.node('div', { className: `v02-task-log-line`, 'data-kind': line.kind });
+        if (line.kind === 'command') {
+          block.append(this.node('span', { className: 'v02-task-log-who' }, `${line.who}: ${line.actionLabel}`), this.node('span', {}, ` · ${line.targetLabel}`));
+          for (const field of line.fields) block.append(this.node('div', { className: 'v02-task-log-field' }, `${field.label}: ${field.value}`));
+        } else {
+          if (line.who) block.append(this.node('span', { className: 'v02-task-log-who' }, line.kind === 'heard' ? `${line.who} поняла: ` : `${line.who}: `));
+          block.append(this.dom.createTextNode(line.text));
+        }
+        row.append(block);
+      }
+      row.onclick = () => this.navigate('action', { actionId: item.actionId });
+      row.onkeydown = (event) => { if (event.key === 'Enter') row.click(); };
+      list.append(row);
+    }
+    if (p.log.total > p.log.entries.length) list.append(this.node('div', { className: 'v02-task-log-empty' }, `Показаны последние ${p.log.entries.length} из ${p.log.total}`));
   }
   /** Under a frontier task: the last word of its Grok thread. A tap opens the card on it. */
   renderGrokSummary(taskId, summary) {
