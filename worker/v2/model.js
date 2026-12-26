@@ -192,7 +192,9 @@ export async function resolveOpenAI({ apiKey, geminiApiKey = '', model = 'gpt-4.
       ...(FIXED_TEMPERATURE.test(chosen) || gemini ? { temperature: 0 } : {}),
       // A command is a lookup against the rules, not a problem to think through: the text agent
       // answers without reasoning, which is most of its latency. A correction keeps it.
-      ...(!correcting && !FIXED_TEMPERATURE.test(chosen) ? { reasoning_effort: 'none' } : {}),
+      // Gemini no longer accepts «none» (400: «Thinking level MINIMAL is not supported»), so it
+      // gets the lowest level it does take.
+      ...(!correcting && !FIXED_TEMPERATURE.test(chosen) ? { reasoning_effort: gemini ? 'low' : 'none' } : {}),
       tools: correcting ? TASK_TOOLS : AGENT_TOOLS, tool_choice: 'auto', parallel_tool_calls: true,
       messages
     })

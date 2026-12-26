@@ -139,7 +139,7 @@ describe('вызов модели', () => {
     expect(auth).toBe('Bearer gemini-key');
     expect(sent).not.toHaveProperty('store');
     expect(sent.temperature).toBe(0);
-    expect(sent.reasoning_effort).toBe('none');
+    expect(sent.reasoning_effort).toBe('low');
   });
 
   it('без ключа Gemini просит его настроить, а не идёт в сеть', async () => {
