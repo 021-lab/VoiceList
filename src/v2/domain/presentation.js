@@ -3,6 +3,7 @@ import { compareByDeadline } from '../../task-deadline.js';
 import { findCandidates } from '../../resolver.js';
 import { adaptSnapshot } from '../../snapshot-adapter.js';
 import { clone, views } from './contracts.js';
+import { selectTasks, showCaption } from './show-tasks.js';
 const node = (type, id, props = {}, children = []) => ({ type, id, props, children });
 const statusOrder = ['Focus', 'Open', 'Pause', 'Info', 'Done', 'Archive'];
 const statusLabels = { Open: 'Открыта', Focus: 'В фокусе', Pause: 'На паузе', Done: 'Выполнена', Archive: 'В архиве', Info: 'Информация' };
@@ -171,6 +172,9 @@ export class Presentation {
         const result = calculateFrontier(items);
         rows = [...result.frontier].sort(compareByDeadline).map(x => task(x));
         props.focusHighlights = result.focusHighlights.map(x => ({ id: x.id, title: x.title }));
+      } else if (view === 'show') {
+        rows = selectTasks(items, context).map(x => task(x));
+        props.caption = showCaption(context, rows.length);
       } else if (view === 'search') {
         rows = findCandidates(context.query || '', adaptSnapshot(items)).map(x => byId.get(x.id)).filter(x => x && x.status !== 'Archive').map(x => task(x));
         props.query = context.query || '';

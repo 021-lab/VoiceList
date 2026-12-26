@@ -298,6 +298,18 @@ export class Client {
     await this.loadDocument();
     if (view === 'log') { const panel = this.$('action-log-panel'); panel.scrollTop = panel.scrollHeight; }
   }
+  /** A screen the server composed on request («покажи …»): drawn as it arrived. */
+  show({ context, document }) {
+    this.gesture.cancel(); this.dragController?.cancel();
+    this.backStack.push({ context: { ...this.viewContext }, scroll: this.win.scrollY, logScroll: this.$('action-log-panel')?.scrollTop || 0 });
+    this.editorDirty = false;
+    this.viewContext = { ...context };
+    this.navigationGeneration += 1;
+    this.render(document);
+    this.win.scrollTo?.(0, 0);
+  }
+  /** Screens that show tasks out of the tree, one flat row each. */
+  isFlat() { return ['frontier', 'show'].includes(this.viewContext.view); }
   async close() {
     const back = this.backStack.pop() || { context: { view: 'list' }, scroll: 0 };
     await this.navigate(back.context.view, back.context, false);
@@ -380,9 +392,9 @@ export class Client {
     const list = this.$('list-container'); list.replaceChildren();
     const log = this.$('action-log-list'); log.replaceChildren();
     this.$('action-log-panel').hidden = view !== 'log';
-    this.$('list-container').hidden = !['list', 'frontier', 'search'].includes(view);
+    this.$('list-container').hidden = !['list', 'frontier', 'search', 'show'].includes(view);
     if (!['dialogues'].includes(view)) this.$('app-root').dataset.dialoguesOpen = 'false';
-    this.$('v02-search').hidden = !['list', 'frontier', 'search'].includes(view);
+    this.$('v02-search').hidden = !['list', 'frontier', 'search', 'show'].includes(view);
     this.$('settings-overlay').classList.toggle('open', view === 'settings');
     this.$('settings-overlay').setAttribute('aria-hidden', String(view !== 'settings'));
     this.$('task-page').classList.toggle('open', view === 'edit');
@@ -391,7 +403,7 @@ export class Client {
     this.$('frontier-tab-btn').classList.toggle('active', view === 'frontier');
     this.$('view-toggle-btn').textContent = view === 'log' ? 'Список' : 'Журнал';
     for (const child of document.root.children || []) this.renderComponent(child, list);
-    if (!list.children.length && ['list', 'frontier', 'search'].includes(view)) list.append(this.node('div', { className: 'empty-state' }, view === 'search' ? 'Ничего не найдено.' : 'Пока нет задач. Нажмите +, чтобы добавить.'));
+    if (!list.children.length && ['list', 'frontier', 'search', 'show'].includes(view)) list.append(this.node('div', { className: 'empty-state' }, ['search', 'show'].includes(view) ? 'Ничего не найдено.' : 'Пока нет задач. Нажмите +, чтобы добавить.'));
     this.applyCollapse();
     if (view === 'log') logPanel.scrollTop = keepLogAtEnd ? logPanel.scrollHeight : logScroll;
     if (view === 'dialogues') this.realtime?.openDialogues();
@@ -401,6 +413,7 @@ export class Client {
     switch (component.type) {
       case 'application': for (const child of component.children || []) this.renderComponent(child, parent); break;
       case 'task-list':
+        if (p.caption) parent.append(this.node('div', { className: 'search-summary' }, p.caption));
         if (p.query) parent.append(this.node('div', { className: 'search-summary' }, `Поиск: ${p.query}`));
         if (p.focusHighlights?.length) parent.append(this.node('div', { className: 'frontier-focus-strip' }, `Фокус: ${p.focusHighlights.map(x => x.title).join(' · ')}`));
         for (const child of component.children || []) this.renderComponent(child, parent); break;
@@ -429,7 +442,7 @@ export class Client {
     if (p.tags?.length) { const tags = this.node('div', { className: 'item-tags' }); for (const tag of p.tags) tags.append(this.node('span', { className: 'item-tag' }, tag)); copy.append(tags); }
     const side = this.node('div', { className: 'item-side' });
     const badge = this.node('span', { className: 'status-badge' }, p.status || 'Open'); badge.style.setProperty('--badge-color', colors[p.status] || colors.Open);
-    side.append(badge, this.node('div', { className: 'item-index' + (this.viewContext.view === 'frontier' ? ' item-deadline' : '') }, this.viewContext.view === 'frontier' ? deadlineDaysLabel(p.deadline) : p.index || ''));
+    side.append(badge, this.node('div', { className: 'item-index' + (this.isFlat() ? ' item-deadline' : '') }, this.isFlat() ? deadlineDaysLabel(p.deadline) : p.index || ''));
     head.append(copy, side); row.append(head); wrap.append(row);
     if (p.grok) wrap.append(this.renderGrokSummary(p.taskId, p.grok));
     row.onkeydown = (event) => { if (event.key === 'Enter') void this.navigate('edit', { taskId: p.taskId }); };
@@ -759,7 +772,7 @@ export class Client {
   tap(target) {
     if (!target.taskId || target.element.closest('#task-page')) return;
     if (target.element.dataset.grok) { void this.openGrok(target.element.dataset.grok); return; }
-    if (this.viewContext.view === 'frontier' && target.node?.props.parent) {
+    if (this.isFlat() && target.node?.props.parent) {
       const existing = target.element.previousElementSibling;
       if (existing?.classList.contains('frontier-parent-wrapper')) { existing.remove(); target.element.style.marginLeft = '0px'; return; }
       const parent = target.node.props.parent;
@@ -865,6 +878,7 @@ export class Client {
   }
   drag(phase, target, p, delta) {
     const wrap = target.element.closest('.list-item-wrapper'); if (!wrap) return;
+    if (this.viewContext.view === 'show') { if (phase === 'end') this.showToast('Порядок меняется в полном списке'); return; }
     if (phase === 'move') {
       if (!this.dragController.active) this.dragController.start(wrap, p, { x: p.x - delta.dx, y: p.y - delta.dy });
       else this.dragController.update(p);
@@ -907,7 +921,7 @@ export class Client {
           ...toggles.map((next) => [next, () => this.command('setStatus', target.taskId, { status: next }), colors[next]]),
           ['Edit', () => this.navigate('edit', { taskId: target.taskId }), '#007aff']
         ] : tagMenu.map((tag) => [tag, () => this.command('setTags', target.taskId, { tag }), '#1c1c1c', '#']);
-        if (this.viewContext.view === 'frontier' && this.swipeDir > 0) actions = deadlineMenu.map(([days, label, color, svg]) => [label, () => this.command('setDeadline', target.taskId, { deadline: deadlineFromToday(days) }), color, svg]);
+        if (this.isFlat() && this.swipeDir > 0) actions = deadlineMenu.map(([days, label, color, svg]) => [label, () => this.command('setDeadline', target.taskId, { deadline: deadlineFromToday(days) }), color, svg]);
         const rowHeight = Math.min(72, (this.win.innerHeight - 80) / actions.length);
         for (const [label, run, color, mark] of actions) {
           const item = this.node('div', { className: 'panel-item' });

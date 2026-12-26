@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 export const statuses = ['Open', 'Focus', 'Pause', 'Done', 'Archive', 'Info'];
-export const views = ['list', 'frontier', 'search', 'log', 'action', 'edit', 'settings', 'dialogues'];
+export const views = ['list', 'frontier', 'search', 'show', 'log', 'action', 'edit', 'settings', 'dialogues'];
 export const clone = (value) => structuredClone(value);
 export function stable(value) {
   if (Array.isArray(value)) return '[' + value.map(stable).join(',') + ']';

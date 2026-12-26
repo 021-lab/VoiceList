@@ -6,6 +6,7 @@
  *  constraints, and the client can only open a socket against them. */
 import { LIVE_TOOLS, TASK_RULES, formatTaskSnapshot } from './live-session.js';
 import { fail } from './contracts.js';
+import { SHOW_FILTERS } from './show-tasks.js';
 import { GEMINI_MODEL, GEMINI_TOKENS_URL, GEMINI_VOICE, GEMINI_LANGUAGE } from './gemini-protocol.js';
 
 // The wire protocol lives in its own module so the page can import it without dragging the
@@ -92,6 +93,31 @@ export const GEMINI_TOOL_NAMES = LIVE_TOOLS
  *  while the model keeps talking. */
 const BLOCKING_TOOLS = new Set(GEMINI_TOOL_NAMES.filter(name => name !== 'getFrontier'));
 
+/** Only Gemini has it: its tool calls pass through the page, which is what redraws. */
+export const SHOW_TOOL = {
+  type: 'function', name: 'showTasks',
+  description: 'Показать задачи на экране. Список на экране заменяется найденными. Ничего не меняет в задачах.',
+  parameters: { type: 'object', properties: {
+    filter: { type: 'string', enum: SHOW_FILTERS, description: 'focus — в фокусе; frontier — фронтир; pause — на паузе; today — срок сегодня; overdue — просроченные; search — по теме или словам; all — весь список.' },
+    query: { type: 'string', description: 'Для search: тема словами пользователя, например «поездки».' },
+    taskIds: { type: 'array', items: { type: 'string' }, description: 'Для search: id всех подходящих по смыслу задач из таблицы.' }
+  }, required: ['filter'] }
+};
+
+/** Kept outside the editable prompt: a saved prompt of the owner's must not lose it. */
+export const SHOW_RULES = `
+Показ на экране:
+- Реплика со словом «покажи» («покажи в фокусе», «покажи фронтир», «покажи что на паузе»,
+  «покажи на сегодня», «покажи просроченные», «покажи про поездки») — сразу вызови showTasks.
+  Это не изменение списка и не повод переспрашивать.
+- Молчи: ни звука до вызова и после результата. Ответ — только экран. Не называй задачи и их
+  число, не говори «показываю» и «готово».
+- Даты и сроки для today и overdue сервер проверяет сам, не отказывайся из-за того, что их нет
+  в таблице.
+- По теме (filter search) передай в taskIds все задачи таблицы, подходящие по смыслу: про
+  поездки — билеты, отели, визы, паром, названия городов.
+`.trim();
+
 /** Gemini takes an OpenAPI subset, not JSON Schema: it has no additionalProperties and no
  *  union types. A nullable field is declared with nullable instead of ['string','null']. */
 function toGeminiSchema(schema) {
@@ -127,17 +153,16 @@ const HEARD_ARGUMENT = {
 };
 
 export function geminiFunctionDeclarations(tools = LIVE_TOOLS) {
-  return tools
-    .filter(tool => GEMINI_TOOL_NAMES.includes(tool.name))
+  return [...tools.filter(tool => GEMINI_TOOL_NAMES.includes(tool.name)), SHOW_TOOL]
     .map(tool => {
       const parameters = toGeminiSchema(tool.parameters);
       // Only on the tools that change something: a read leaves nothing in the journal to
       // explain. Not required, because a call without it is still a call worth making.
-      if (BLOCKING_TOOLS.has(tool.name)) parameters.properties = { ...parameters.properties, heard: HEARD_ARGUMENT };
+      if (BLOCKING_TOOLS.has(tool.name) && tool !== SHOW_TOOL) parameters.properties = { ...parameters.properties, heard: HEARD_ARGUMENT };
       return {
         name: tool.name,
         description: tool.description,
-        behavior: BLOCKING_TOOLS.has(tool.name) ? 'BLOCKING' : 'NON_BLOCKING',
+        behavior: BLOCKING_TOOLS.has(tool.name) || tool === SHOW_TOOL ? 'BLOCKING' : 'NON_BLOCKING',
         parameters
       };
     });
@@ -153,7 +178,7 @@ export function geminiFunctionDeclarations(tools = LIVE_TOOLS) {
  *  аккаунт, а потом послать деньги» into two unrelated root tasks and told a new session it had
  *  no past. */
 export function composeGeminiInstructions(prompt, snapshot) {
-  return [String(prompt || '').trim(), '', 'Правила работы с задачами:', TASK_RULES, '', '<tasks>', snapshot, '</tasks>'].join('\n');
+  return [String(prompt || '').trim(), '', 'Правила работы с задачами:', TASK_RULES, '', SHOW_RULES, '', '<tasks>', snapshot, '</tasks>'].join('\n');
 }
 
 /** The setup a session starts with — the same object either side would send as its first

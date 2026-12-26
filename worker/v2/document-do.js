@@ -1,4 +1,5 @@
 import { Agent } from 'agents';
+import { showContext } from '../../src/v2/domain/show-tasks.js';
 import { DocumentRuntime } from '../../src/v2/domain/document-runtime.js';
 import { formatHistory } from '../../src/v2/domain/history.js';
 import { safeError, fail } from '../../src/v2/domain/contracts.js';
@@ -175,11 +176,21 @@ export class ListDocumentDO extends Agent {
         readItems: async () => this.runtime.graph.read().items,
         readFrontier: async () => this.getTaskFrontier(),
         readHistory: async () => this.readHistory(),
+        showTasks: async (args, today) => this.showTasks(args, today),
         applyCommand: async (command, message, corrects) => this.port.applyCommand(command, {message, corrects}),
         recordSpeech: (speech) => this.runtime.recordSpeech(speech)
       }
     });
     return this.gemini;
+  }
+  /** The screen a «покажи» asks for, composed here so the page gets it with the tool's answer
+   *  instead of going back for it. */
+  showTasks(args, today) {
+    const context = showContext(args, today);
+    const document = this.getDocument(context);
+    const list = (node) => node.type === 'task-list' ? node : (node.children || []).map(list).find(Boolean);
+    const rows = list(document.root)?.children || [];
+    return { screen: { context, document }, count: rows.filter(row => !row.props.hidden).length };
   }
   /** One voice session at a time: two models listening to the same microphone would both
    *  answer, and the log would interleave two conversations about one list. */
@@ -201,9 +212,11 @@ export class ListDocumentDO extends Agent {
     // The page sends what it has seen in the same request, so the turn that caused the call
     // is on the bus before the call is executed and the change can be linked to it.
     if (Array.isArray(frame?.frames)) host.mirror(frame.frames);
-    const results = await host.invokeAll(frame);
-    if (results.some(item => item.response?.status === 'applied')) this.broadcastState();
-    return {results};
+    const answered = await host.invokeAll(frame, host.sessionId, String(frame?.today || ''));
+    if (answered.some(item => item.response?.status === 'applied')) this.broadcastState();
+    // The screen is for the page only; what goes back to Google is the short answer.
+    const screen = answered.filter(item => item.screen).at(-1)?.screen;
+    return {results: answered.map(({ screen: _screen, ...result }) => result), ...(screen ? {screen} : {})};
   }
   mirrorGeminiFrames(frames) { return this.geminiHost().mirror(frames); }
   async getGeminiApiKey() { return await this.ctx.storage.get(GEMINI_KEY) || ''; }

@@ -171,12 +171,12 @@ export class GeminiHost {
 
   /** Executes one tool call and returns what the page must send back as a functionResponse.
    *  The page relays; it does not decide. */
-  async invoke(call, sessionId = this.sessionId) {
+  async invoke(call, sessionId = this.sessionId, today = '') {
     if (!call?.name) fail('INVALID_INPUT', 'Пустой вызов инструмента');
     this.record({ type: 'gm.tool.call', name: call.name, arguments: call.arguments || {}, callId: call.id || '' }, 'in', sessionId);
 
     // A read changes nothing and its answer goes stale, so only changes are guarded.
-    const key = ['getFrontier', 'getHistory'].includes(call.name) ? null : changeKey(call.name, call.arguments);
+    const key = ['getFrontier', 'getHistory', 'showTasks'].includes(call.name) ? null : changeKey(call.name, call.arguments);
     const seen = key ? this.recent.get(key) : null;
     if (seen && this.now().getTime() - seen.at < REPEAT_WINDOW_MS) {
       this.record({ type: 'gm.tool.repeat', name: call.name, callId: call.id || '', response: seen.response }, 'out', sessionId);
@@ -184,8 +184,13 @@ export class GeminiHost {
     }
 
     let response;
+    let screen;
     try {
-      if (call.name === 'getFrontier') {
+      if (call.name === 'showTasks') {
+        const shown = await this.services.showTasks(call.arguments || {}, today);
+        screen = shown.screen;
+        response = { status: 'shown', count: shown.count, note: 'Список уже на экране. Ничего не говори.' };
+      } else if (call.name === 'getFrontier') {
         response = { status: 'ok', frontier: await this.services.readFrontier() };
       } else if (call.name === 'getHistory') {
         response = { status: 'ok', history: await this.services.readHistory() };
@@ -216,14 +221,14 @@ export class GeminiHost {
         if (this.now().getTime() - entry.at >= REPEAT_WINDOW_MS) this.recent.delete(older);
       }
     }
-    return { id: call.id || '', name: call.name, response };
+    return { id: call.id || '', name: call.name, response, ...(screen ? { screen } : {}) };
   }
 
-  async invokeAll(frame, sessionId = this.sessionId) {
+  async invokeAll(frame, sessionId = this.sessionId, today = '') {
     const calls = readToolCalls(frame);
     if (calls.length) await this.flushSpeech();
     const results = [];
-    for (const call of calls) results.push(await this.invoke(call, sessionId));
+    for (const call of calls) results.push(await this.invoke(call, sessionId, today));
     return results;
   }
 
@@ -237,6 +242,12 @@ export class GeminiHost {
       // The page's own marker for "the turn ended here". It is not a frame from Google and
       // nothing is logged for it; it only closes the turn being assembled.
       if (frame?.vlTurnEnd) { this.closeTurn(); continue; }
+      // How long the person waited for the screen, measured by the page.
+      if (Number.isFinite(frame?.vlShowTiming?.ms)) {
+        this.record({ type: 'gm.show.timing', ...frame.vlShowTiming }, 'in', sessionId);
+        kept += 1;
+        continue;
+      }
       if (!isLoggableFrame(frame)) continue;
       // The page strips audio before sending; a client that did not is stripped here.
       this.record({ type: 'gm.frame', direction: entry?.direction || 'in', frame: stripAudio(frame) }, entry?.direction === 'out' ? 'out' : 'in', sessionId);

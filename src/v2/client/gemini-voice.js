@@ -11,6 +11,7 @@ import { AudioStreamer } from './vendor/live-api-web-console/audio-streamer.js';
 import { base64ToArrayBuffer } from './vendor/live-api-web-console/audio-context.js';
 // The protocol module only: importing the session module would pull the server domain, and
 // zod with it, into the page.
+import { deadlineFromToday } from '../../task-deadline.js';
 import {
   GEMINI_WS_URL, GEMINI_INPUT_SAMPLE_RATE, GEMINI_OUTPUT_SAMPLE_RATE,
   buildClientSetup, buildToolResponse, stripAudio
@@ -146,7 +147,7 @@ export function modelSpeaking(streamer, turn = {}, now = Date.now()) {
 }
 
 export function createGeminiVoice({
-  button, status, fetchImpl = (...args) => fetch(...args), WebSocketCtor = WebSocket, onTranscript = () => {}
+  button, status, fetchImpl = (...args) => fetch(...args), WebSocketCtor = WebSocket, onTranscript = () => {}, onShow = () => {}
 } = {}) {
   let session = null;
 
@@ -194,7 +195,8 @@ export function createGeminiVoice({
       return;
     }
 
-    const audio = audioPartsOf(frame);
+    // While the screen is the answer, whatever the model says is not played.
+    const audio = current.muted ? [] : audioPartsOf(frame);
     if (audio.length) { current.turn.active = true; current.turn.lastAudioAt = Date.now(); }
     for (const chunk of audio) current.streamer.addPCM16(new Uint8Array(base64ToArrayBuffer(chunk)));
 
@@ -206,8 +208,9 @@ export function createGeminiVoice({
       showHeard(current.heard);
       onTranscript({ role: 'user', text: input });
     }
-    if (output) onTranscript({ role: 'assistant', text: output });
+    if (output && !current.muted) onTranscript({ role: 'assistant', text: output });
     if (frame.serverContent?.turnComplete) {
+      current.muted = false;
       current.turn.active = false;
       current.heard = '';
       // The end of a turn is the only place the page knows and the server does not: the
@@ -217,14 +220,29 @@ export function createGeminiVoice({
     }
 
     // The model stopped because the user spoke over it; what is already queued is stale.
-    if (frame.serverContent?.interrupted) { current.turn.active = false; current.streamer.stop(); }
+    if (frame.serverContent?.interrupted) { current.muted = false; current.turn.active = false; current.streamer.stop(); }
 
     if (frame.toolCall) {
       // What the page has seen travels with the call, in one request: the server needs the
       // spoken turn on the bus before it applies the change, so the change can point at it.
       // A separate report would race the call and usually lose.
+      const calls = frame.toolCall.functionCalls || [];
+      const askedAt = Date.now();
+      const spokeAt = current.spokeAt || askedAt;
+      // Set before any await: the model's audio keeps arriving while the call is out.
+      if (calls.length && calls.every(call => call.name === 'showTasks')) {
+        current.muted = true;
+        current.turn.active = false;
+        if (modelSpeaking(current.streamer)) current.streamer.stop();
+      }
       const frames = current.frames.splice(0, MIRROR_LIMIT);
-      const { results } = await post('/api/live/gemini/tools', { ...frame, frames });
+      const { results, screen } = await post('/api/live/gemini/tools', { ...frame, frames, today: deadlineFromToday(0) });
+      if (screen) {
+        onShow(screen);
+        const shownAt = Date.now();
+        // From the last sound of the person's voice, and the part of it the worker took.
+        remember(current, { vlShowTiming: { ms: shownAt - spokeAt, workerMs: shownAt - askedAt, filter: screen.context?.filter || screen.context?.view } }, 'in');
+      }
       send(current, buildToolResponse(results));
     }
 
@@ -274,7 +292,7 @@ export function createGeminiVoice({
       const stream = await within(requestMicrophone(), 30_000, 'Браузер не ответил на запрос микрофона.');
       current.recorder = new AudioRecorder(GEMINI_INPUT_SAMPLE_RATE);
       // The meter fires every 25 ms; it is the only signal available before the model speaks.
-      current.recorder.onVolume = (volume) => { if (volume > 0.02 && !modelSpeaking(current.streamer, current.turn)) showListening(); };
+      current.recorder.onVolume = (volume) => { if (volume > 0.02 && !modelSpeaking(current.streamer, current.turn)) { current.spokeAt = Date.now(); showListening(); } };
       current.recorder.onData = (data) => {
         // While the model is speaking the microphone hears the model, so nothing goes out.
         const speaking = modelSpeaking(current.streamer, current.turn);
@@ -301,7 +319,8 @@ export function createGeminiVoice({
         const raw = typeof event.data === 'string' ? event.data : await event.data.text();
         let frame;
         try { frame = JSON.parse(raw); } catch { return; }
-        remember(current, frame, 'in');
+        // Words the model adds while muted were never heard, so they stay out of the journal.
+        remember(current, current.muted && frame.serverContent ? { ...frame, serverContent: { ...frame.serverContent, outputTranscription: undefined } } : frame, 'in');
         try { await handleFrame(current, frame); }
         catch (error) { report(current, error.message || 'Ошибка обработки ответа'); }
       });
