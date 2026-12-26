@@ -1,11 +1,14 @@
 # VoiceList API: эндпоинты и структуры данных
 
 **Версия: Before GIVI integration** · составлено 2026-12-19 по коду ветки `claude/grok-delegation`
-(база `Claude/live-button` + делегирование Грок-боту).
+(база `Claude/live-button` + делегирование Грок-боту); с 2026-12-26 это версия прода, ветка
+`claude/before-givi` (+ голос на iPhone из `claude/card-voice-fix`, конфиг прода без R2).
+Гейтвея (`/gw/v1`), `/dash/` и `/t/<id>` в этой версии нет — они в ветке `claude/tasks-gateway`.
 
 Один Worker (`worker/v2/index.js`) и один Durable Object документа (`worker/v2/document-do.js`).
 Окружения: прод `https://vlist-v02-prod.smileme.ai`, дев `https://vlist-v02-dev.smileme.ai`;
-домен страниц Грока — `vlist-pages.smileme.ai` / `vlist-pages-dev.smileme.ai`.
+домен страниц Грока — только на деве, `vlist-pages-dev.smileme.ai`: на проде R2 нет, API страниц
+там отвечает `503`.
 
 Подробности по частям: `docs/Class-Boundaries-v0.2.md` (шина и документ интерфейса),
 `docs/Backend-Durable-Object-Cloudflare.md` (бэкенд), `docs/Grok-Delegation.md` (Грок),
@@ -177,7 +180,7 @@ Grok-поля: на карточке `grok = { configured, messages: GrokMessage
 
 | Метод, путь | Вход | Ответ |
 |---|---|---|
-| `POST /api/transcribe?target=<taskId>` | тело — аудио до 4 МБ, `Content-Type` аудио | `{text}` |
+| `POST /api/transcribe?target=<taskId>` | тело — аудио до 4 МБ, `Content-Type` аудио | `{text}`. Так распознаётся голос при удержании задачи на iPhone и в Safari (`src/asr-server.js`); в Chrome и на Android — браузер |
 
 ### GPT-Live
 

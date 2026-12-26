@@ -146,8 +146,11 @@ API на домене приложения, `Authorization: Bearer GROK_REPLY_TO
 128 случайных бит в base64url (22 символа). Публикация, замена и удаление пишутся в лог
 (`grok.page.*`: id, задача, размер, sha256 тела).
 
-Отдача — только на домене страниц (`GROK_PAGES_HOST`: `vlist-pages.smileme.ai` на проде,
-`vlist-pages-dev.smileme.ai` на деве). Тот же Worker различает домен по `Host`: там отвечает
+На проде страниц нет: R2 там не подключён (решение 2026-12-22), API страниц отвечает `503`.
+Работают они только на деве.
+
+Отдача — только на домене страниц (`GROK_PAGES_HOST`: на деве `vlist-pages-dev.smileme.ai`;
+на проде, если включат, `vlist-pages.smileme.ai`). Тот же Worker различает домен по `Host`: там отвечает
 только `GET /p/<id>`, всё остальное — `404`; на домене приложения `/p/<id>` — `404`. Заголовки:
 `Content-Type: text/html; charset=utf-8`,
 `Content-Security-Policy: sandbox allow-scripts allow-popups allow-forms allow-modals` (без

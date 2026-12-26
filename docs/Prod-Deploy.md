@@ -56,12 +56,14 @@ Durable Object принадлежит воркеру, а не версии, по
 
 ### Грок-бот: делегирование и страницы
 
-До первого выката с этой функцией — иначе `wrangler deploy` откажет из-за отсутствующего бакета:
+На проде R2 нет (решение владельца 2026-12-22): в `wrangler.prod.jsonc` нет ни бакета, ни домена
+страниц, публикация страниц там отвечает `503`, а `/p/<id>` — `404`. Страницы работают только на деве:
 
-1. Создать бакеты R2: `wrangler r2 bucket create vlist-grok-pages-prod` и
-   `wrangler r2 bucket create vlist-grok-pages-dev`.
-2. Домены страниц `vlist-pages.smileme.ai` (прод) и `vlist-pages-dev.smileme.ai` (дев) прописаны
-   в `routes` как custom domain: `wrangler deploy` сам привяжет их к зоне `smileme.ai`.
+1. Бакет дева `vlist-grok-pages-dev` уже создан; домен `vlist-pages-dev.smileme.ai` прописан в
+   `routes` `wrangler.dev.jsonc` как custom domain и привязывается при выкате.
+2. Если когда-нибудь включать страницы на проде: `wrangler r2 bucket create vlist-grok-pages-prod`,
+   затем вернуть в `wrangler.prod.jsonc` бакет `GROK_PAGES`, домен `vlist-pages.smileme.ai` и
+   переменную `GROK_PAGES_HOST`.
 3. Секреты (по шагам рутины из `docs/Grok-Bot-Routine.md`):
    `wrangler secret put GROK_WEBHOOK_URL --config wrangler.prod.jsonc`, то же для
    `GROK_WEBHOOK_KEY` и `GROK_REPLY_TOKEN`; для дева — `--config wrangler.dev.jsonc`.
