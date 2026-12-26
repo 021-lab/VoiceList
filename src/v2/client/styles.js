@@ -33,9 +33,7 @@ button:focus-visible,a:focus-visible{outline:3px solid #007aff;outline-offset:3p
 @media(max-width:520px){.v02-action-body{padding:16px 12px 28px}.v02-journal-record{border-radius:14px;padding-right:13px}.v02-command-field{grid-template-columns:1fr;gap:3px}.v02-correction-form{align-items:stretch;flex-direction:column}.v02-correction-form button{align-self:flex-end}}
 .v02-task-log{margin-top:20px}.v02-task-log h3{margin:0 0 10px;font-size:17px}.v02-task-log-list{display:flex;flex-direction:column;gap:10px}
 .v02-task-log-row{background:#fff;border-radius:14px;padding:11px 14px;cursor:pointer;display:grid;gap:5px;font-size:15px;line-height:1.4;overflow-wrap:anywhere}
-.v02-task-log-time,.v02-task-log-empty{font-size:12px;color:#8e8e93}.v02-task-log-who{font-weight:700}
-.v02-task-log-line[data-kind=said]{background:#e7f1ff;border-radius:10px;padding:8px 10px}.v02-task-log-line[data-kind=note]{color:#8e8e93}.v02-task-log-line[data-kind=error]{color:#9b2020}
-.v02-task-log-field{color:#4d5968;font-size:13px}
+.v02-task-log-time,.v02-task-log-empty{font-size:12px;color:#8e8e93}.v02-task-log-row{white-space:pre-wrap}
 .v02-grok{margin-top:20px;background:#fff;border-radius:14px;padding:14px}.v02-grok h3{margin:0 0 10px;font-size:17px}
 .v02-grok-thread{display:flex;flex-direction:column;gap:10px}.v02-grok-message{padding:9px 12px;border-radius:12px;background:#f0f2f5}
 .v02-grok-message[data-role=grok]{background:#eef5ff}.v02-grok-message[data-role=system]{background:none;padding:0 4px;color:#8e8e93}

@@ -4,7 +4,7 @@ import { findCandidates } from '../../resolver.js';
 import { adaptSnapshot } from '../../snapshot-adapter.js';
 import { clone, views } from './contracts.js';
 import { selectTasks, showCaption } from './show-tasks.js';
-import { taskLog } from './task-log.js';
+import { taskThread } from './task-log.js';
 const node = (type, id, props = {}, children = []) => ({ type, id, props, children });
 const statusOrder = ['Focus', 'Open', 'Pause', 'Info', 'Done', 'Archive'];
 const statusLabels = { Open: 'Открыта', Focus: 'В фокусе', Pause: 'На паузе', Done: 'Выполнена', Archive: 'В архиве', Info: 'Информация' };
@@ -164,7 +164,7 @@ export class Presentation {
         parent: byId.get(item?.parentId || context.parentId) || null,
         subtasks: clone(groups.get(item?.id) || []).filter(x => x.status !== 'Archive').sort((a,b) => statusOrder.indexOf(a.status) - statusOrder.indexOf(b.status) || a.order - b.order),
         parentOptions: items.filter(x => x.id !== item?.id && x.status !== 'Archive').map(x => ({ id: x.id, title: x.title })),
-        ...(item ? { log: taskLog(journal, item.id, (entry, command) => commandView(command, recordTaskIndex(entry, byId))) } : {})
+        ...(item ? { thread: taskThread(journal, item.id) } : {})
       });
     } else if (view === 'settings' || view === 'dialogues') {
       body = node(view, 'screen:' + view);
