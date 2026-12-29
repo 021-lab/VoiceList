@@ -1,32 +1,45 @@
-/** A «show» sent over the API or MCP to the open pages.
+/** A «show» sent over the API or MCP to the person's pages.
  *
- *  A phone closes the page's socket the moment the person switches to the app where they talk
- *  to the agent, so a signal sent only to open sockets is lost exactly when it is used. The
- *  last «show» is therefore kept, and a page takes it when it comes back. Each page confirms
- *  what it really drew, and gets one «show» once. */
-export const SHOW_STORAGE = 'voicelist.show.v1';
-/** After this the screen the person left is theirs again. */
-export const SHOW_TTL_MS = 10 * 60_000;
+ *  A phone puts the page to sleep, or unloads it, the moment the person switches to the app
+ *  where they talk to the agent, so a signal sent only to open connections is lost exactly
+ *  when it is used. The server therefore keeps a flag, «this screen has an update to draw»,
+ *  and a page that becomes active asks for it. The flag has no time limit: it is lowered for a
+ *  screen when that screen has drawn the update, and replaced by the next «show».
+ *
+ *  A screen is one browser, named by an id the page keeps in its storage. A browser that was
+ *  already known when the «show» came gets it whenever it returns; one never seen before gets
+ *  it only while nobody has drawn it, so that a new device does not jump to an old screen. */
+export const SHOW_STORAGE = 'voicelist.show.v2';
+export const SCREENS_STORAGE = 'voicelist.screens.v1';
+const KEPT_SCREENS = 30;
 /** How long the caller waits for the open pages to confirm. */
 export const CONFIRM_MS = 2_000;
 
-const clientOf = (connection) => new URL(connection.uri || '/', 'http://page').searchParams.get('clientKey') || connection.id;
+export const screenOf = (connection) => {
+  const query = new URL(connection.uri || '/', 'http://page').searchParams;
+  return query.get('screen') || query.get('clientKey') || connection.id;
+};
 
 export class ScreenPush {
-  constructor({ storage, watchers, now = () => Date.now(), confirmMs = CONFIRM_MS }) {
-    Object.assign(this, { storage, watchers, now, confirmMs });
+  constructor({ storage, watchers, confirmMs = CONFIRM_MS }) {
+    Object.assign(this, { storage, watchers, confirmMs });
     this.waiting = null;
   }
 
-  signal(show) { return JSON.stringify({ type: 'show', id: show.id, context: show.context }); }
+  async screens() { return await this.storage.get(SCREENS_STORAGE) || []; }
+  async remember(screen) {
+    const known = await this.screens();
+    if (!known.includes(screen)) await this.storage.put(SCREENS_STORAGE, [...known, screen].slice(-KEPT_SCREENS));
+  }
 
   /** Returns how many pages confirmed that they drew the screen. */
   async push(context) {
-    const show = { id: crypto.randomUUID(), context, at: this.now(), seen: [] };
+    const show = { id: crypto.randomUUID(), context, drawn: [], known: await this.screens() };
     await this.storage.put(SHOW_STORAGE, show);
     const expected = new Set();
+    const signal = JSON.stringify({ type: 'show', id: show.id, context });
     for (const connection of this.watchers()) {
-      try { connection.send(this.signal(show)); expected.add(clientOf(connection)); } catch {}
+      try { connection.send(signal); expected.add(screenOf(connection)); } catch {}
     }
     if (!expected.size) return 0;
     return new Promise(resolve => {
@@ -36,20 +49,22 @@ export class ScreenPush {
     });
   }
 
-  /** A page connected: it missed the last «show» unless it has confirmed it. */
-  async deliver(connection) {
+  /** The update this screen still has to draw, or null. Asked by a page that became active. */
+  async pending(screen) {
+    if (!screen) return null;
     const show = await this.storage.get(SHOW_STORAGE);
-    if (!show || this.now() - show.at > SHOW_TTL_MS || show.seen.includes(clientOf(connection))) return;
-    connection.send(this.signal(show));
+    await this.remember(screen);
+    if (!show || show.drawn.includes(screen)) return null;
+    if (show.drawn.length && !show.known.includes(screen)) return null;
+    return { id: show.id, context: show.context };
   }
 
-  async confirm(connection, id) {
-    const client = clientOf(connection);
+  async confirm(screen, id) {
     const show = await this.storage.get(SHOW_STORAGE);
-    if (show?.id === id && !show.seen.includes(client)) await this.storage.put(SHOW_STORAGE, { ...show, seen: [...show.seen, client].slice(-50) });
+    if (show?.id === id && !show.drawn.includes(screen)) await this.storage.put(SHOW_STORAGE, { ...show, drawn: [...show.drawn, screen].slice(-KEPT_SCREENS) });
     const waiting = this.waiting;
     if (waiting?.id !== id) return;
-    waiting.confirmed.add(client);
+    waiting.confirmed.add(screen);
     if ([...waiting.expected].every(key => waiting.confirmed.has(key))) waiting.done();
   }
 }

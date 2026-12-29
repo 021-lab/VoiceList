@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, devices } from '@playwright/test';
 
 const api = async (request, path, data) => {
   const response = data ? await request.post(path, { data }) : await request.get(path);
@@ -46,4 +46,47 @@ test('a show sent over the API or MCP redraws the open page', async ({ page, req
   await visibility('visible');
   await expect(page.locator('.search-summary')).toContainText(`в «${mark}» · 1`);
   await mcp(request, 'voicelist_delete_task', { id: made.id });
+});
+
+// The phone's ways of putting a page away, as far as a desktop engine can stage them.
+test('a phone page catches up the moment it becomes active', async ({ browser, request, baseURL }) => {
+  const context = await browser.newContext({ ...devices['iPhone 13'], defaultBrowserType: undefined, baseURL });
+  const mark = `Телефон ${Date.now()}`;
+  const made = await mcp(request, 'voicelist_add_root_task', { title: mark });
+  await mcp(request, 'voicelist_add_child_task', { parentId: made.id, title: `${mark} шаг` });
+  const show = () => api(request, '/api/tasks/show', { parentId: made.id });
+  const caption = (page) => expect(page.locator('.search-summary')).toContainText(`в «${mark}» · 1`, { timeout: 4000 });
+  const away = () => api(request, '/api/tasks/show', { filter: 'frontier' });
+
+  let page = await context.newPage();
+  await page.goto('/');
+  await expect(page.locator('#frontier-tab-btn')).toHaveClass(/active/);
+  // The browser is closed or the tab unloaded; the show comes; the page is opened again.
+  await page.close();
+  expect((await show()).screens).toBe(0);
+  page = await context.newPage();
+  await page.goto('/');
+  await caption(page);
+
+  // Asleep with a dead connection, and only «visible» on return.
+  await away();
+  await expect(page.locator('#frontier-tab-btn')).toHaveClass(/active/);
+  await context.setOffline(true);
+  const visibility = (state) => page.evaluate((value) => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => value });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, state);
+  await visibility('hidden');
+  await show();
+  await context.setOffline(false);
+  await visibility('visible');
+  await caption(page);
+
+  // Drawn once: a reload does not jump there again.
+  await page.reload();
+  await expect(page.locator('#frontier-tab-btn')).toHaveClass(/active/);
+  await page.waitForTimeout(1000);
+  await expect(page.locator('#frontier-tab-btn')).toHaveClass(/active/);
+  await mcp(request, 'voicelist_delete_task', { id: made.id });
+  await context.close();
 });

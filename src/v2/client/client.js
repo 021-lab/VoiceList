@@ -36,6 +36,20 @@ const GROK_STALE_MS = 30_000;
 const point = (event) => ({ x: event.clientX, y: event.clientY });
 const walk = (node, fn) => { if (!node) return; fn(node); for (const child of node.children || []) walk(child, fn); };
 
+/** The name of this browser for the server's «update this screen» flag. It has to outlive the
+ *  page: a phone unloads a background tab, and what was sent meanwhile is still owed to it. */
+function screenId(win) {
+  try {
+    const known = win.localStorage.getItem('voicelist.v02.screen');
+    if (known) return known;
+    const made = win.crypto.randomUUID();
+    win.localStorage.setItem('voicelist.v02.screen', made);
+    return made;
+  } catch { return ''; }
+}
+/** How long a request for news may hang: a connection that slept with the phone never answers. */
+const UPDATES_TIMEOUT_MS = 8000;
+
 /** Browser boundary. Owns view/input state, never a mutable task projection. */
 export class Client {
   constructor({ document: dom = globalThis.document, fetch: fetcher = globalThis.fetch?.bind(globalThis), storage = globalThis.sessionStorage, pollMs = 1200, idlePollMs = 15000, WebSocketCtor, asrFactory, view = 'list', voiceTailMs = 1000 } = {}) {
@@ -62,6 +76,7 @@ export class Client {
     this.clientKey = this.readStorage('voicelist.v02.client') || this.win.crypto.randomUUID();
     this.writeStorage('voicelist.v02.client', this.clientKey);
     this.seq = Number(this.readStorage('voicelist.v02.seq') || 0);
+    this.screenId = screenId(this.win);
     this.viewContext = { view };
     this.nodes = new Map();
     this.backStack = [];
@@ -129,18 +144,14 @@ export class Client {
     clearTimeout(this.socketRetryTimer);
     const base = this.win?.location;
     if (!base) return;
-    const url = `${base.protocol === 'https:' ? 'wss:' : 'ws:'}//${base.host}/ws?client=v2&clientKey=${encodeURIComponent(this.clientKey)}`;
+    const url = `${base.protocol === 'https:' ? 'wss:' : 'ws:'}//${base.host}/ws?client=v2&clientKey=${encodeURIComponent(this.clientKey)}&screen=${encodeURIComponent(this.screenId)}`;
     let socket;
     try { socket = new this.WebSocketCtor(url); } catch { this.retrySocket(); return; }
     this.socket = socket;
     socket.addEventListener('message', (event) => {
       let message = null;
       try { message = JSON.parse(event.data); } catch { return; }
-      if (message?.type === 'show') {
-        // Confirmed only once drawn: what was not drawn is sent again when the page returns.
-        void this.showPushed(message.context).then((drawn) => { if (drawn) socket.send(JSON.stringify({ type: 'shown', id: message.id })); });
-        return;
-      }
+      if (message?.type === 'show') { void this.showPushed(message); return; }
       if (message?.type !== 'changed') return;
       // Своя же команда тоже приходит обратно: ответ появляется раньше, чем по таймеру.
       if (this.dom.visibilityState === 'hidden') { this.missedPush = true; return; }
@@ -183,7 +194,8 @@ export class Client {
     this.polling = true;
     try {
       await this.flush();
-      const update = await this.request(`/api/v2/updates?${new URLSearchParams({ cursor, clientKey: this.clientKey })}`);
+      const update = await this.request(`/api/v2/updates?${new URLSearchParams({ cursor, clientKey: this.clientKey, screen: this.screenId })}`,
+        { signal: globalThis.AbortSignal?.timeout?.(UPDATES_TIMEOUT_MS) });
       // A Grok thread lives beside the document, so its movement has a mark of its own.
       const changed = (update.nextCursor !== undefined && String(update.nextCursor) !== String(this.cursor))
         || (update.grok !== undefined && this.document && update.grok !== this.document.grok);
@@ -195,6 +207,7 @@ export class Client {
         if (!this.seenActions.has(id)) { this.seenActions.add(id); this.showToast(action.label || action.text || 'Действие выполнено', id); }
       }
       for (const effect of update.uiEffects || []) await this.navigate(effect.view || 'list', effect);
+      if (update.show) await this.showPushed(update.show);
       this.deferredRefresh ||= changed || update.reset || !this.document;
       if (this.deferredRefresh && this.gesture.state === 'idle' && !this.dragController?.active && !this.editorDirty && !this.transcriptEditor) { await this.loadDocument(); this.deferredRefresh = false; }
       this.cursor = update.nextCursor ?? this.cursor;
@@ -314,14 +327,38 @@ export class Client {
     await this.loadDocument();
     if (view === 'log') { const panel = this.$('action-log-panel'); panel.scrollTop = panel.scrollHeight; }
   }
-  /** A «show» sent over the API or MCP. Not taken while the person is in the middle of
-   *  something: the screen must not move under a finger or away from unsaved words. */
-  async showPushed(context) {
-    if (!context?.view || this.dom.visibilityState === 'hidden') return false;
-    if (this.gesture.state !== 'idle' || this.dragController?.active || this.editorDirty || this.transcriptEditor) return false;
-    await this.navigate(context.view, context);
-    this.win.scrollTo?.(0, 0);
-    return true;
+  /** A «show» sent over the API or MCP: pushed while the page is open, or asked for when it
+   *  becomes active. Not taken while the person is in the middle of something: the screen must
+   *  not move under a finger or away from unsaved words. Confirmed only once drawn, so what
+   *  was not taken stays flagged on the server. */
+  async showPushed({ id, context }) {
+    if (!context?.view || this.dom.visibilityState === 'hidden') return;
+    if (this.gesture.state !== 'idle' || this.dragController?.active || this.editorDirty || this.transcriptEditor) return;
+    // The socket and the request for news may both bring the same one.
+    if (this.drawingShow === id) return;
+    this.drawingShow = id;
+    try {
+      if (this.drawnShow !== id) {
+        await this.navigate(context.view, context);
+        this.win.scrollTo?.(0, 0);
+        this.drawnShow = id;
+      }
+      await this.request('/api/v2/shown', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ screen: this.screenId, id }) });
+    } catch { /* still flagged: the next visit to the page draws or confirms it */ }
+    finally { this.drawingShow = null; }
+  }
+  /** The page became active: whatever happened while it slept is fetched now. The socket is
+   *  opened anew, because one that slept may look open and be dead. */
+  wake() {
+    if (!this.connected || this.dom.visibilityState === 'hidden') return;
+    // Several signals announce one return; one round is enough for them.
+    if (Date.now() - (this.wokeAt || 0) < 500) return;
+    this.wokeAt = Date.now();
+    this.quietPolls = 0; this.missedPush = false;
+    this.gesture.cancel();
+    this.closeSocket();
+    this.openSocket();
+    void this.resume().then(() => this.schedulePoll());
   }
   /** A screen the server composed on request («покажи …»): drawn as it arrived. */
   show({ context, document }) {
@@ -383,6 +420,10 @@ export class Client {
     for (const [id, menu] of Object.entries(menus)) if (this.$(id)) this.$(id).dataset.componentId = `menu:${menu}`;
     this.bindGestures(root);
     this.win.addEventListener('pagehide', () => this.disconnect());
+    // Phones do not always say «visible» on return: a page restored from the back-forward
+    // cache, or brought to the front, may only send these.
+    this.win.addEventListener('pageshow', (event) => { if (event.persisted) { this.connected = true; this.wake(); } });
+    this.win.addEventListener('focus', () => { if (!this.socketOpen()) this.wake(); });
     // A microphone permission prompt blurs the window. Cancelling the whole
     // gesture here would stop ASR immediately, so blur only aborts an active
     // drag. Page hiding still cancels every in-progress input safely.
@@ -394,11 +435,11 @@ export class Client {
       if (this.dom.visibilityState === 'hidden') {
         this.gesture.cancel(); this.dragController.cancel(); clearTimeout(this.pollTimer); this.closeSocket(); return;
       }
-      // Вкладку вернули: сначала догоняем пропущенное, потом снова слушаем сервер.
-      this.quietPolls = 0; this.missedPush = false;
-      if (this.connected) this.resume().then(() => { this.openSocket(); this.schedulePoll(); });
+      // Вкладку вернули: сразу и догоняем пропущенное, и снова слушаем сервер.
+      this.wokeAt = 0;
+      this.wake();
     });
-    this.win.addEventListener('online', () => void this.resume());
+    this.win.addEventListener('online', () => this.wake());
   }
   render(document) {
     if (document.schemaVersion !== 1 || !document.root) throw new Error('Неподдерживаемый документ интерфейса');

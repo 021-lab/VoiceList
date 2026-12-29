@@ -77,7 +77,8 @@ export default {
       if (url.pathname === '/api/transcribe' && request.method === 'POST') return json(await stub.transcribe(await readAudio(request),request.headers.get('Content-Type')||'',url.searchParams.get('target')||null));
       if (url.pathname === '/api/v2/input' && request.method === 'POST') return json(await stub.submit(await readBoundedJson(request,64000)),202);
       if (url.pathname === '/api/v2/document' && request.method === 'GET') return json(await stub.getDocument(Object.fromEntries(url.searchParams)));
-      if (url.pathname === '/api/v2/updates' && request.method === 'GET') return json(await stub.follow(Number(url.searchParams.get('cursor')||0),url.searchParams.get('clientKey')||''));
+      if (url.pathname === '/api/v2/updates' && request.method === 'GET') return json(await stub.follow(Number(url.searchParams.get('cursor')||0),url.searchParams.get('clientKey')||'',(url.searchParams.get('screen')||'').slice(0,160)));
+      if (url.pathname === '/api/v2/shown' && request.method === 'POST') return json(await stub.confirmShow(await readBoundedJson(request,1000)));
       if (url.pathname === '/ws') return stub.fetch(request);
       if (url.pathname === '/mcp') return stub.mcpRequest(request);
       if (url.pathname === '/api/live/key/status') return handleOpenAIKeyStatus({configured:await stub.isOpenAIKeyConfigured(),setupAvailable:!await stub.isOpenAIKeyConfigured()});

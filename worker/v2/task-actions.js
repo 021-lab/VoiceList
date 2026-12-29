@@ -35,7 +35,7 @@ export class TaskActions {
 
   async delivered(context) {
     const screens = await this.push(context);
-    return screens ? { screens } : { screens, note: 'Открытой страницы сейчас нет: экран покажется, когда пользователь вернётся на неё в течение 10 минут.' };
+    return screens ? { screens } : { screens, note: 'Открытой страницы сейчас нет: экран покажется, как только пользователь откроет или вернёт свою страницу.' };
   }
 
   getBrief({ id } = {}) { return readBrief(this.items(), id); }

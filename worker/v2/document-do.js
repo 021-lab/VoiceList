@@ -2,7 +2,7 @@ import { Agent } from 'agents';
 import { showContext, todayIn } from '../../src/v2/domain/show-tasks.js';
 import { readBrief } from '../../src/v2/domain/task-brief.js';
 import { TaskActions } from './task-actions.js';
-import { ScreenPush } from './screen-push.js';
+import { ScreenPush, screenOf } from './screen-push.js';
 import { AccessKeys, ACCESS_KEYS_STORAGE } from './access.js';
 import { DocumentRuntime } from '../../src/v2/domain/document-runtime.js';
 import { formatHistory } from '../../src/v2/domain/history.js';
@@ -93,7 +93,11 @@ export class ListDocumentDO extends Agent {
   getDocument(context) { return withGrok(this.runtime.getDocument(context), this.grokThreads, this.grok.configured(), {pages:this.grokPages, botId:this.env.GROK_BOT_ID || ''}); }
   /** The Grok mark travels with every update, so a page learns that a thread moved even when
    *  the document itself did not. */
-  follow(cursor, clientKey) { return {...this.runtime.follow(cursor, clientKey), grok:this.grokThreads.mark()}; }
+  async follow(cursor, clientKey, screen) {
+    const show = await this.screens.pending(screen);
+    return {...this.runtime.follow(cursor, clientKey), grok:this.grokThreads.mark(), ...(show ? {show} : {})};
+  }
+  async confirmShow(input) { await this.screens.confirm(String(input?.screen || '').slice(0,160), String(input?.id || '').slice(0,160)); return {ok:true}; }
   delegateToGrok(input, replyUrl) { return this.grok.delegate(input, replyUrl); }
   receiveGrokReply(reply) { return this.grok.reply(reply); }
   readGrokThread(query) { return this.grok.readThread(query); }
@@ -125,7 +129,8 @@ export class ListDocumentDO extends Agent {
     this.setConnectionReadonly(connection, true);
     if (this.isWatcher(connection)) {
       connection.send(JSON.stringify({type:'changed',...this.runtime.watermark()}));
-      await this.screens.deliver(connection);
+      const show = await this.screens.pending(screenOf(connection));
+      if (show) connection.send(JSON.stringify({type:'show',...show}));
       return;
     }
     connection.send(JSON.stringify({type:'state',state:this.port.getSnapshot()}));
@@ -134,7 +139,6 @@ export class ListDocumentDO extends Agent {
     try {
       if (typeof raw !== 'string' || raw.length > 64000) fail('TOO_LARGE','Некорректное сообщение');
       const message = JSON.parse(raw);
-      if (message.type === 'shown') { await this.screens.confirm(connection, String(message.id || '')); return; }
       if (message.type === 'hello') { connection.send(JSON.stringify({type:'state',state:this.port.getSnapshot()})); return; }
       let ack;
       if (message.type === 'command') ack = await this.port.applyCommand(message.input, {message});
