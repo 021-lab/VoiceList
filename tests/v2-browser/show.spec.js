@@ -35,5 +35,15 @@ test('a show sent over the API or MCP redraws the open page', async ({ page, req
   const found = await api(request, `/api/tasks/find?parentId=${made.id}`);
   expect(found.tasks.map(task => task.id)).toEqual([child.id]);
   expect((await request.get('/api/tasks/brief?id=nope')).status()).toBe(404);
+  // The person switches to the agent's app: the page is hidden while the «show» is sent.
+  const visibility = (state) => page.evaluate((value) => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => value });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, state);
+  await visibility('hidden');
+  await expect.poll(async () => (await api(request, '/api/tasks/show', { filter: 'all' })).screens).toBe(0);
+  await api(request, '/api/tasks/show', { parentId: made.id });
+  await visibility('visible');
+  await expect(page.locator('.search-summary')).toContainText(`в «${mark}» · 1`);
   await mcp(request, 'voicelist_delete_task', { id: made.id });
 });

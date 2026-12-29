@@ -2,6 +2,7 @@ import { Agent } from 'agents';
 import { showContext, todayIn } from '../../src/v2/domain/show-tasks.js';
 import { readBrief } from '../../src/v2/domain/task-brief.js';
 import { TaskActions } from './task-actions.js';
+import { ScreenPush } from './screen-push.js';
 import { AccessKeys, ACCESS_KEYS_STORAGE } from './access.js';
 import { DocumentRuntime } from '../../src/v2/domain/document-runtime.js';
 import { formatHistory } from '../../src/v2/domain/history.js';
@@ -122,13 +123,18 @@ export class ListDocumentDO extends Agent {
   isWatcher(connection) { return String(connection.uri || '').includes('client=v2'); }
   async onConnect(connection) {
     this.setConnectionReadonly(connection, true);
-    if (this.isWatcher(connection)) { connection.send(JSON.stringify({type:'changed',...this.runtime.watermark()})); return; }
+    if (this.isWatcher(connection)) {
+      connection.send(JSON.stringify({type:'changed',...this.runtime.watermark()}));
+      await this.screens.deliver(connection);
+      return;
+    }
     connection.send(JSON.stringify({type:'state',state:this.port.getSnapshot()}));
   }
   async onMessage(connection, raw) {
     try {
       if (typeof raw !== 'string' || raw.length > 64000) fail('TOO_LARGE','Некорректное сообщение');
       const message = JSON.parse(raw);
+      if (message.type === 'shown') { await this.screens.confirm(connection, String(message.id || '')); return; }
       if (message.type === 'hello') { connection.send(JSON.stringify({type:'state',state:this.port.getSnapshot()})); return; }
       let ack;
       if (message.type === 'command') ack = await this.port.applyCommand(message.input, {message});
@@ -211,21 +217,16 @@ export class ListDocumentDO extends Agent {
     const rows = list(document.root)?.children || [];
     return { screen: { context, document }, count: rows.filter(row => !row.props.hidden).length };
   }
-  /** A «show» that came over the API or MCP: every open page is told to open the screen.
-   *  Returns how many pages were told, so the caller knows whether anyone saw it. */
-  pushScreen(context) {
-    const signal = JSON.stringify({type:'show', context});
-    let screens = 0;
-    for (const connection of this.getConnections()) {
-      if (!this.isWatcher(connection)) continue;
-      try { connection.send(signal); screens++; } catch {}
-    }
-    return screens;
+  /** A «show» that came over the API or MCP. */
+  get screens() {
+    this.screenPush ||= new ScreenPush({storage: this.ctx.storage,
+      watchers: () => [...this.getConnections()].filter(connection => this.isWatcher(connection))});
+    return this.screenPush;
   }
   get actions() {
     this.taskActions ||= new TaskActions({
       port: () => this.port, items: () => this.runtime.graph.read().items, today: () => this.today(),
-      compose: (context) => this.composeScreen(context), push: (context) => this.pushScreen(context)
+      compose: (context) => this.composeScreen(context), push: (context) => this.screens.push(context)
     });
     return this.taskActions;
   }

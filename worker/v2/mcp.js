@@ -210,7 +210,7 @@ const MCP_TOOLS = [
   },
   {
     name: 'voicelist_show_tasks',
-    description: 'Show the found tasks on the open VoiceList page: the screen of the user changes. Returns how many open pages received it (0 means nobody saw it).',
+    description: 'Show the found tasks on the open VoiceList page: the screen of the user changes. screens is the number of pages that drew it now; 0 means the page is not on screen and will show it when the user returns within 10 minutes.',
     schema: FindInputSchema,
     inputSchema: jsonSchema(FindInputSchema),
     annotations: { idempotentHint: true, openWorldHint: true },
@@ -246,7 +246,7 @@ const MCP_TOOLS = [
   },
   {
     name: 'voicelist_show_brief',
-    description: 'Open the task with its brief on the open VoiceList page. Returns how many open pages received it.',
+    description: 'Open the task with its brief on the open VoiceList page. screens is the number of pages that drew it now; with 0 the page shows it when the user returns within 10 minutes.',
     schema: IdInputSchema,
     inputSchema: jsonSchema(IdInputSchema),
     annotations: { idempotentHint: true, openWorldHint: true },

@@ -20,16 +20,22 @@ export class TaskActions {
     return { count: rows.length, tasks: rows.map(task => ({ id: task.id, title: task.title, status: task.status, deadline: task.deadline ?? null, path: pathOf(byId, task) })) };
   }
 
-  /** Opens the found tasks on every open page. `screens` is 0 when none is open. */
-  show(args = {}) {
+  /** Opens the found tasks on the person's pages. `screens` counts the pages that drew it now;
+   *  with 0 the screen waits for a page to come back. */
+  async show(args = {}) {
     const context = this.context(args);
     const { count } = this.compose(context);
-    return { screens: this.push(context), count };
+    return { ...await this.delivered(context), count };
   }
 
-  showBrief({ id } = {}) {
+  async showBrief({ id } = {}) {
     const { taskId } = readBrief(this.items(), id);
-    return { screens: this.push({ view: 'edit', taskId, focus: 'brief' }), taskId };
+    return { ...await this.delivered({ view: 'edit', taskId, focus: 'brief' }), taskId };
+  }
+
+  async delivered(context) {
+    const screens = await this.push(context);
+    return screens ? { screens } : { screens, note: 'Открытой страницы сейчас нет: экран покажется, когда пользователь вернётся на неё в течение 10 минут.' };
   }
 
   getBrief({ id } = {}) { return readBrief(this.items(), id); }

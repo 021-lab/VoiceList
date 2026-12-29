@@ -136,7 +136,11 @@ export class Client {
     socket.addEventListener('message', (event) => {
       let message = null;
       try { message = JSON.parse(event.data); } catch { return; }
-      if (message?.type === 'show') { void this.showPushed(message.context); return; }
+      if (message?.type === 'show') {
+        // Confirmed only once drawn: what was not drawn is sent again when the page returns.
+        void this.showPushed(message.context).then((drawn) => { if (drawn) socket.send(JSON.stringify({ type: 'shown', id: message.id })); });
+        return;
+      }
       if (message?.type !== 'changed') return;
       // Своя же команда тоже приходит обратно: ответ появляется раньше, чем по таймеру.
       if (this.dom.visibilityState === 'hidden') { this.missedPush = true; return; }
@@ -197,7 +201,10 @@ export class Client {
       const quiet = !changed && !update.reset && !(update.events || []).length && !(update.actions || []).length && !(update.uiEffects || []).length;
       this.quietPolls = quiet ? this.quietPolls + 1 : 0;
       this.connection('');
-    } catch { this.connection('Нет соединения. Команды будут отправлены при восстановлении связи.'); }
+    } catch (error) {
+      // A page whose key was never given or has been revoked is not «offline», and says so.
+      this.connection(error?.status === 401 ? 'Нет доступа. Откройте VoiceList по секретной ссылке.' : 'Нет соединения. Команды будут отправлены при восстановлении связи.');
+    }
     finally { this.polling = false; }
     if (this.signalWhileBusy) { this.signalWhileBusy = false; await this.resume(); }
   }
@@ -310,10 +317,11 @@ export class Client {
   /** A «show» sent over the API or MCP. Not taken while the person is in the middle of
    *  something: the screen must not move under a finger or away from unsaved words. */
   async showPushed(context) {
-    if (!context?.view || this.dom.visibilityState === 'hidden') return;
-    if (this.gesture.state !== 'idle' || this.dragController?.active || this.editorDirty || this.transcriptEditor) return;
+    if (!context?.view || this.dom.visibilityState === 'hidden') return false;
+    if (this.gesture.state !== 'idle' || this.dragController?.active || this.editorDirty || this.transcriptEditor) return false;
     await this.navigate(context.view, context);
     this.win.scrollTo?.(0, 0);
+    return true;
   }
   /** A screen the server composed on request («покажи …»): drawn as it arrived. */
   show({ context, document }) {
