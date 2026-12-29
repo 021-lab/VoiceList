@@ -1,6 +1,6 @@
 # Хэндофф VoiceList v0.2
 
-Состояние на 2026-12-26. Читать первым в новой сессии.
+Состояние на 2026-12-29. Читать первым в новой сессии.
 
 ## Где что
 
@@ -12,30 +12,31 @@
 | MCP дева | https://vlist-v02-dev.smileme.ai/mcp |
 | Репозиторий | https://github.com/021-lab/VoiceList |
 
-**Ветки.** На проде версия «Before GIVI integration» из ветки `claude/before-givi`: коммит `2f20aa5` (список с перетаскиваемыми карточками, тред Грока на карточке, спецификация API `docs/API-Spec.md`) + голос на iPhone из `claude/card-voice-fix` + конфиг прода без R2. **Новую работу начинать от `claude/before-givi`.**
+**Ветки.** Работа идёт в `claude/project-thread-7x6mn4`: решение владельца 2026-12-29 «Продолжаем работу в текущей ветке». На проде версия #58 из неё (`4dbee1f`). **Новую работу начинать от `claude/project-thread-7x6mn4` и продолжать в ней.** В `Claude/live-button` и `claude/before-givi` этих изменений и голосовых команд с #54 нет: выкат оттуда сотрёт их с прода. Владелец от влития в `Claude/live-button` отказался.
 
 | Ветка | Что в ней | Где |
 |---|---|---|
-| `claude/before-givi` | Версия прода | прод |
-| `Claude/live-button` | Основная, отстаёт: нет голоса iPhone, Грока и спецификации | — |
-| `claude/card-voice-fix` | Голос на iPhone; влита в `claude/before-givi` | — |
-| `claude/grok-delegation` | Делегирование Грок-боту и `docs/API-Spec.md`; влита в `claude/before-givi` до `2f20aa5` | — |
-| `claude/health-version` | Грок + заголовок `X-VoiceList-Service` у `/health` (тест другой сессии) | дев |
+| `claude/project-thread-7x6mn4` | Рабочая: всё из веток ниже до #57 + показ задач, комментарии, бриф | прод |
+| `claude/project-thread-0k08ne`, `claude/project-thread-8lrpho` | «Покажи» и тред задачи; вошли в рабочую | — |
+| `claude/before-givi` | Версия прода на 2026-12-26; вошла в рабочую | — |
+| `Claude/live-button` | Отстаёт от прода, от неё не начинать | — |
 | `claude/tasks-gateway` | Гейтвей `/gw/v1`, дашборд `/dash/`, страницы агентов `/t/<id>`; был на проде #52, снят 2026-12-26 | — |
+
+Точки отката прода — `docs/CHECKPOINTS.md`.
 
 Дев (`vlist-v02-dev`) сейчас на `claude/health-version`. Грок там подключён к тестовой рутине (эхо): адрес вебхука, ключ и токен переданы при выкате как `--var`, обычный `npm run deploy:cloudflare` их сбросит — переложить в секреты.
 
 ## Правила работы
 
-- Ветвиться от актуальной ветки прода (см. выше), не от `main`: `main` отстаёт, его выкат роняет прод.
-- Своя ветка `claude/<2–4-слова>` в отдельном `git worktree`; в `Claude/live-button` вливать только по просьбе владельца.
+- Работать в `claude/project-thread-7x6mn4`, не от `main`: `main` отстаёт, его выкат роняет прод.
+- В `Claude/live-button` вливать только по просьбе владельца.
 - Выкат: `npm run deploy:prod` (чистое дерево, юнит-тесты, сборка, выкат). Дев — только по прямой просьбе: `npm run deploy:cloudflare`.
 - Откат: `npm run rollback:prod -- --list`, затем `npm run rollback:prod -- <version-id>`. Подробно — `docs/Prod-Deploy.md`.
 - Решения и их причины — `docs/DECISIONS.md`; новое решение дописывать туда же.
 
 ## MCP: инструменты
 
-`voicelist_get_task_tree`, `voicelist_get_task_subgraph`, `voicelist_add_root_task`, `voicelist_add_child_task`, `voicelist_add_task_note`, `voicelist_set_status`, `voicelist_rename_task`, `voicelist_move_task`, `voicelist_delete_task` (архив, не удаление), `voicelist_undo`. Код — `worker/v2/mcp.js`. Доступ ограничен только списком хостов `MCP_ALLOWED_HOSTS`. Голос и текстовый агент MCP не используют: вызывают инструменты на сервере напрямую (через MCP ~6 с на ответ, решение от 2026-10-22).
+`voicelist_get_task_tree`, `voicelist_get_task_subgraph`, `voicelist_add_root_task`, `voicelist_add_child_task`, `voicelist_add_task_note`, `voicelist_set_status`, `voicelist_rename_task`, `voicelist_move_task`, `voicelist_delete_task` (архив, не удаление), `voicelist_undo`, `voicelist_find_tasks`, `voicelist_show_tasks`, `voicelist_add_comment`, `voicelist_get_brief`, `voicelist_set_brief`, `voicelist_show_brief` (показ, комментарии, бриф — `docs/API-Spec.md`). Код — `worker/v2/mcp.js`. Доступ ограничен только списком хостов `MCP_ALLOWED_HOSTS`. Голос и текстовый агент MCP не используют: вызывают инструменты на сервере напрямую (через MCP ~6 с на ответ, решение от 2026-10-22).
 
 Проверка: `curl -X POST https://vlist-v02-prod.smileme.ai/mcp -H 'content-type: application/json' -H 'accept: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'`
 
@@ -47,8 +48,8 @@
 
 ## Тесты
 
-- Юнит: `npm test` (vitest), 398 из 398 на `claude/before-givi`.
-- Браузерные: `npm run dev:v2:test` (порт 4511), затем `npm run test:v2:browser`. В облачной сессии Chromium запускать с `executablePath: '/opt/pw-browsers/chromium'`. 6 из 12 падают и до последних правок — давняя поломка, не разобрана.
+- Юнит: `npm test` (vitest), 410 из 410 на 2026-12-29.
+- Браузерные: `npm run dev:v2:test` (порт 4511), затем `npm run test:v2:browser`. В облачной сессии Chromium запускать с `executablePath: '/opt/pw-browsers/chromium'`. 6 в `client.spec.js` падают и до последних правок — давняя поломка, не разобрана; так же падает `tests/v2/worker-integration.mjs`.
 
 ## Голос на iPhone (`claude/card-voice-fix`, на проде)
 
@@ -63,7 +64,6 @@
 ## Открытые вопросы
 
 - Голос на iPhone (#51) на живом устройстве владельцем ещё не подтверждён.
-- Влить `claude/before-givi` в `Claude/live-button` — ждёт решения владельца.
 - Гейтвей и `/dash/` (`claude/tasks-gateway`) — вернуть на прод или дорабатывать: ждёт решения владельца.
 - Кнопка «Открыть в Гроке» без `GROK_BOT_ID` открывает основного бота; id бота не задан.
 - Кнопка ↩ в шапке откатывает любое последнее действие одним касанием, а подсказка у неё «Отменить последнее перетаскивание». Так случайно удалилась задача про аккаунт в Telegram (запись e574). Предложено: показывать «Отменено · Вернуть» или спрашивать подтверждение — не выбрано.
