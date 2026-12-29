@@ -136,6 +136,7 @@ export class Client {
     socket.addEventListener('message', (event) => {
       let message = null;
       try { message = JSON.parse(event.data); } catch { return; }
+      if (message?.type === 'show') { void this.showPushed(message.context); return; }
       if (message?.type !== 'changed') return;
       // Своя же команда тоже приходит обратно: ответ появляется раньше, чем по таймеру.
       if (this.dom.visibilityState === 'hidden') { this.missedPush = true; return; }
@@ -305,6 +306,14 @@ export class Client {
     delete this.viewContext.clientKey;
     await this.loadDocument();
     if (view === 'log') { const panel = this.$('action-log-panel'); panel.scrollTop = panel.scrollHeight; }
+  }
+  /** A «show» sent over the API or MCP. Not taken while the person is in the middle of
+   *  something: the screen must not move under a finger or away from unsaved words. */
+  async showPushed(context) {
+    if (!context?.view || this.dom.visibilityState === 'hidden') return;
+    if (this.gesture.state !== 'idle' || this.dragController?.active || this.editorDirty || this.transcriptEditor) return;
+    await this.navigate(context.view, context);
+    this.win.scrollTo?.(0, 0);
   }
   /** A screen the server composed on request («покажи …»): drawn as it arrived. */
   show({ context, document }) {
@@ -600,8 +609,33 @@ export class Client {
       row.append(this.node('span', {}, child.title), this.node('small', {}, child.status));
       row.onclick = () => this.navigate('edit', { taskId: child.id || child.taskId }); children.append(row);
     }
+    this.renderBrief(p);
     this.renderTaskThread(p);
     this.renderGrok(p);
+  }
+  /** The brief of the task and the comments on it, above its thread. */
+  renderBrief(p) {
+    let section = this.$('task-page-brief');
+    if (!section) {
+      section = this.node('section', { id: 'task-page-brief', className: 'v02-brief' });
+      section.append(this.node('h3', {}, 'Бриф'), this.node('div', { id: 'task-brief-text', className: 'v02-brief-text' }));
+      const comments = this.node('section', { id: 'task-page-comments', className: 'v02-brief' });
+      comments.append(this.node('h3', {}, 'Комментарии'), this.node('div', { id: 'task-comment-list', className: 'v02-task-log-list' }));
+      this.$('task-page').querySelector('.task-page-body').append(section, comments);
+    }
+    const asked = this.viewContext.focus === 'brief';
+    section.hidden = !p.taskId || !(p.brief || asked);
+    const text = this.$('task-brief-text');
+    text.replaceChildren(p.brief ? this.grokText(p.brief) : this.node('div', { className: 'v02-task-log-empty' }, 'Брифа пока нет.'));
+    this.$('task-page-comments').hidden = !p.comments?.length;
+    const list = this.$('task-comment-list'); list.replaceChildren();
+    for (const comment of p.comments || []) {
+      const row = this.node('div', { className: 'v02-comment' });
+      row.append(this.node('div', { className: 'v02-task-log-time' }, grokTime(comment.at)), this.grokText(comment.text));
+      list.append(row);
+    }
+    // Scrolled to once: a later redraw of the same card must not pull the page back.
+    if (asked) { delete this.viewContext.focus; section.scrollIntoView?.({ block: 'start' }); }
   }
   /** What the person said holding this task, oldest first, like a thread. A tap opens the
    *  action, where what the model did with the phrase can be seen, corrected or rolled back.

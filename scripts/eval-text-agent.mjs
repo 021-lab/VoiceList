@@ -96,6 +96,8 @@ const notation = (command) => {
   if (name === 'editItem') return `editItem(${actId}, ${norm(payload.title)})`;
   if (name === 'setStatus') return `setStatus(${actId}, ${norm(payload.status)})`;
   if (name === 'setDeadline') return `setDeadline(${actId}, ${payload.deadline})`;
+  if (name === 'addComment') return `addComment(${actId}, ${norm(payload.text)})`;
+  if (name === 'setBrief') return `setBrief(${actId}, ${norm(payload.text)}${payload.mode === 'append' ? ', append' : ''})`;
   if (name === 'setParent') return `setParent(${actId}, ${payload.parentId})`;
   return name;
 };

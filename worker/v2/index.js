@@ -20,6 +20,10 @@ const json = (data,status=200) => Response.json(data,{status,headers:{'Cache-Con
  *  way back. */
 const documentStub = (env) => getAgentByName(env.LIST_DOCUMENT, env.DOCUMENT_NAME || 'main',
   env.DO_LOCATION_HINT ? { locationHint: env.DO_LOCATION_HINT } : undefined);
+const TASK_ROUTES = {
+  'GET /api/tasks/find':'find', 'POST /api/tasks/show':'show', 'POST /api/tasks/comment':'comment',
+  'GET /api/tasks/brief':'getBrief', 'POST /api/tasks/brief':'setBrief'
+};
 const missing = () => new Response('Not found',{status:404});
 /** A held phrase is seconds of compressed speech; a few megabytes is minutes of it. */
 async function readAudio(request, limit = 4_000_000) {
@@ -204,6 +208,16 @@ export default {
           ? await stub.publishGrokPage({taskId:url.searchParams.get('taskId') || null, title:url.searchParams.get('title') || '', bytes:body.bytes})
           : await stub.replaceGrokPage(id, body.bytes);
         return json(result.body, result.status);
+      }
+      // Find a part of the tasks, show it on the open pages, comment a task, keep its brief.
+      const task = TASK_ROUTES[`${request.method} ${url.pathname}`];
+      if (task) {
+        const args = request.method === 'GET' ? Object.fromEntries(url.searchParams) : await readBoundedJson(request,64000);
+        if (typeof args.taskIds === 'string') args.taskIds = args.taskIds.split(',').filter(Boolean);
+        delete args.source;
+        const name = task === 'show' && args.brief ? 'showBrief' : task;
+        const answer = await stub.taskApi(name, name === 'showBrief' ? {id:args.brief} : args);
+        return answer.ok ? json(answer.result) : json({error:answer.error}, answer.error.code==='NOT_FOUND'?404:answer.error.code==='PROCESSING_FAILED'?500:400);
       }
       if (url.pathname === '/api/tasks/tree.json') return json({tasks:await stub.getTaskTree()});
       if (url.pathname === '/api/tasks/frontier.json') return json({frontier:await stub.getTaskFrontier()});

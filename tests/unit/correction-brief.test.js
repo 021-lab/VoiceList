@@ -111,7 +111,7 @@ describe('вызов модели', () => {
   const toolCall = (name, args) => ({ id: 'c1', type: 'function', function: { name, arguments: JSON.stringify(args) } });
 
   it('обычная реплика и коррекция получают инструменты голосовых моделей, без JSON-формата', async () => {
-    const voice = ['addItem', 'addChild', 'addInfo', 'setStatus', 'setDeadline', 'editItem', 'setParent'];
+    const voice = ['addItem', 'addChild', 'addInfo', 'setStatus', 'setDeadline', 'editItem', 'setParent', 'addComment', 'setBrief'];
     const text = await call({ text: 'добавь хлеб', tasks: [] });
     const correction = await call(context());
     for (const sent of [text, correction]) {

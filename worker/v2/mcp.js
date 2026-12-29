@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { SHOW_FILTERS } from '../../src/v2/domain/show-tasks.js';
 const MCP_PROTOCOL_VERSION = '2025-11-25';
 const MCP_SUPPORTED_PROTOCOLS = new Set(['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26']);
 const TASK_STATUSES = ['Open', 'Focus', 'Pause', 'Done', 'Archive', 'Info'];
@@ -100,6 +101,27 @@ const RenameInputSchema = z.object({
   title: z.string().trim().min(1).describe('New task title.')
 }).strict();
 
+const FindInputSchema = z.object({
+  filter: z.enum(SHOW_FILTERS).optional().describe('Ready filter: focus, frontier, pause, today, tomorrow, week, overdue, search (only the conditions below), all.'),
+  query: z.string().optional().describe('Words from the task title.'),
+  taskIds: z.array(z.string()).optional().describe('Exact task ids to pick.'),
+  parentId: z.string().optional().describe('Only tasks inside this task.'),
+  status: z.enum(TASK_STATUSES).optional().describe('Only this status.'),
+  tag: z.string().optional().describe('Only this tag.'),
+  dueFrom: z.string().optional().describe('Deadline not before, YYYY-MM-DD.'),
+  dueTo: z.string().optional().describe('Deadline not after, YYYY-MM-DD.'),
+  today: z.string().optional().describe('The user\'s today, YYYY-MM-DD, if it differs from the server default.')
+}).strict();
+const CommentInputSchema = z.object({
+  id: z.string().trim().min(1).describe('Exact VoiceList task id.'),
+  text: z.string().trim().min(1).describe('Comment text.')
+}).strict();
+const BriefInputSchema = z.object({
+  id: z.string().trim().min(1).describe('Exact VoiceList task id.'),
+  text: z.string().trim().min(1).describe('Brief text: the whole brief for replace, only the addition for append.'),
+  mode: z.enum(['replace', 'append']).optional().describe('replace (default) or append.')
+}).strict();
+
 function jsonSchema(schema) {
   return z.toJSONSchema(schema);
 }
@@ -178,6 +200,60 @@ const MCP_TOOLS = [
     mutates: true
   },
   {
+    name: 'voicelist_find_tasks',
+    description: 'Find a part of the tasks by a ready filter (today, focus, overdue...) and search conditions, which combine.',
+    schema: FindInputSchema,
+    inputSchema: jsonSchema(FindInputSchema),
+    annotations: { readOnlyHint: true },
+    mutates: false,
+    action: 'find'
+  },
+  {
+    name: 'voicelist_show_tasks',
+    description: 'Show the found tasks on the open VoiceList page: the screen of the user changes. Returns how many open pages received it (0 means nobody saw it).',
+    schema: FindInputSchema,
+    inputSchema: jsonSchema(FindInputSchema),
+    annotations: { idempotentHint: true, openWorldHint: true },
+    mutates: false,
+    action: 'show'
+  },
+  {
+    name: 'voicelist_add_comment',
+    description: 'Add a comment to a task.',
+    schema: CommentInputSchema,
+    inputSchema: jsonSchema(CommentInputSchema),
+    annotations: { destructiveHint: false, openWorldHint: true },
+    mutates: true,
+    action: 'comment'
+  },
+  {
+    name: 'voicelist_get_brief',
+    description: 'Return the brief of a task, its comments and subtasks.',
+    schema: IdInputSchema,
+    inputSchema: jsonSchema(IdInputSchema),
+    annotations: { readOnlyHint: true },
+    mutates: false,
+    action: 'getBrief'
+  },
+  {
+    name: 'voicelist_set_brief',
+    description: 'Create or update the brief of a task.',
+    schema: BriefInputSchema,
+    inputSchema: jsonSchema(BriefInputSchema),
+    annotations: { destructiveHint: false, openWorldHint: true },
+    mutates: true,
+    action: 'setBrief'
+  },
+  {
+    name: 'voicelist_show_brief',
+    description: 'Open the task with its brief on the open VoiceList page. Returns how many open pages received it.',
+    schema: IdInputSchema,
+    inputSchema: jsonSchema(IdInputSchema),
+    annotations: { idempotentHint: true, openWorldHint: true },
+    mutates: false,
+    action: 'showBrief'
+  },
+  {
     name: 'voicelist_undo',
     description: 'Undo the last server-applied mutating action.',
     schema: EmptyInputSchema,
@@ -219,10 +295,18 @@ async function applyMcpCommand(core, input) {
   return { ack, task };
 }
 
-async function executeMcpTool(core, name, args) {
+async function executeMcpTool(core, name, args, actions) {
   const tool = MCP_TOOL_BY_NAME.get(name);
   if (!tool) throw new ToolCallError(`неизвестный тул: ${name}`);
   const input = parseToolArguments(tool, args);
+
+  if (tool.action) {
+    try { return await actions[tool.action]({ ...input, source: 'mcp' }); }
+    catch (error) {
+      if (error.code) throw new ToolCallError(error.message);
+      throw error;
+    }
+  }
 
   if (name === 'voicelist_get_task_tree') {
     return { tasks: core.getActiveTaskTree() };
@@ -368,7 +452,7 @@ function listMcpTools() {
   };
 }
 
-export async function handleMcpRequest(request, core) {
+export async function handleMcpRequest(request, core, actions) {
     if (request.method === 'OPTIONS') {
       return new Response(null, {
         status: 204,
@@ -419,7 +503,7 @@ export async function handleMcpRequest(request, core) {
       const name = String(rpc.params?.name || '');
       const tool = MCP_TOOL_BY_NAME.get(name);
       try {
-        const result = await executeMcpTool(core, name, rpc.params?.arguments || {});
+        const result = await executeMcpTool(core, name, rpc.params?.arguments || {}, actions);
         if (tool?.mutates) {
         }
         return jsonRpcResult(rpc.id, mcpToolResult(result));

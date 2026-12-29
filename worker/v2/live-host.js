@@ -3,6 +3,7 @@ import {
   isLoggableEvent, readFunctionCall, snapshotRows, toTaskCommand, buildSimulatedInput,
   buildSimulatedVoiceInput, composeVoiceInstructions, composeBackendInstructions, formatTaskSnapshot, DEFAULT_VOICE_PROMPT
 } from '../../src/v2/domain/live-session.js';
+import { readBrief } from '../../src/v2/domain/task-brief.js';
 import { promptVersion } from '../../src/v2/domain/live-settings.js';
 import { MAX_HELD, asideFor, buildSolInput, confirmText, deliveryFor, stillUnsaid } from '../../src/v2/domain/live-delegation.js';
 import { parseCommand, toCommand } from '../../src/command-resolver.js';
@@ -637,6 +638,10 @@ export class LiveHost {
   async invoke(call, session = this.session) {
     if (call.name === 'getFrontier') return { status: 'ok', frontier: await this.services.readFrontier() };
     if (call.name === 'getHistory') return { status: 'ok', history: await this.services.readHistory() };
+    if (call.name === 'getBrief') {
+      const { status: taskStatus, ...brief } = readBrief(await this.services.readItems(), call.arguments?.taskId);
+      return { status: 'ok', taskStatus, ...brief };
+    }
     if (PROMPT_TOOLS.has(call.name)) return this.invokePrompt(call);
     return this.apply(toTaskCommand(call.name, call.arguments), session);
   }

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-<meta name="preview-build-hash" content="v02-bb81ec157aadb054">
+<meta name="preview-build-hash" content="v02-aab155bd241939f3">
 <title>Список</title>
 <style>
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
@@ -1104,7 +1104,7 @@ header h1 { flex: 1; font-size: 20px; font-weight: 700; color: #1a1a2e; }
 </div>
 
 <script>
-window.__LIST_MANAGER_BUILD_HASH__ = "v02-bb81ec157aadb054";
+window.__LIST_MANAGER_BUILD_HASH__ = "v02-aab155bd241939f3";
 </script>
 <script>
 (() => {
@@ -1698,6 +1698,7 @@ window.__LIST_MANAGER_BUILD_HASH__ = "v02-bb81ec157aadb054";
 .task-page-subtask{cursor:pointer}.v02-action-label{font-weight:600}.action-log-row{cursor:pointer}.list-item-wrapper{touch-action:pan-y}
 button:focus-visible,a:focus-visible{outline:3px solid #007aff;outline-offset:3px}.v02-action-page small{color:#555}
 @media(max-width:520px){.v02-action-body{padding:16px 12px 28px}.v02-journal-record{border-radius:14px;padding-right:13px}.v02-command-field{grid-template-columns:1fr;gap:3px}.v02-correction-form{align-items:stretch;flex-direction:column}.v02-correction-form button{align-self:flex-end}}
+.v02-brief{margin-top:20px}.v02-brief h3{margin:0 0 10px;font-size:17px}.v02-brief-text,.v02-comment{background:#fff;border-radius:14px;padding:11px 14px;font-size:15px;line-height:1.4;overflow-wrap:anywhere}.v02-comment{display:grid;gap:5px}.v02-brief .v02-grok-text{white-space:pre-wrap}
 .v02-task-log{margin-top:20px}.v02-task-log h3{margin:0 0 10px;font-size:17px}.v02-task-log-list{display:flex;flex-direction:column;gap:10px}
 .v02-task-log-row{background:#fff;border-radius:14px;padding:11px 14px;cursor:pointer;display:grid;gap:5px;font-size:15px;line-height:1.4;overflow-wrap:anywhere}
 .v02-task-log-time,.v02-task-log-empty{font-size:12px;color:#8e8e93}.v02-task-log-row{white-space:pre-wrap}
@@ -1876,6 +1877,10 @@ button:focus-visible,a:focus-visible{outline:3px solid #007aff;outline-offset:3p
         try {
           message = JSON.parse(event.data);
         } catch {
+          return;
+        }
+        if (message?.type === "show") {
+          void this.showPushed(message.context);
           return;
         }
         if (message?.type !== "changed") return;
@@ -2104,6 +2109,14 @@ button:focus-visible,a:focus-visible{outline:3px solid #007aff;outline-offset:3p
         const panel = this.$("action-log-panel");
         panel.scrollTop = panel.scrollHeight;
       }
+    }
+    /** A «show» sent over the API or MCP. Not taken while the person is in the middle of
+     *  something: the screen must not move under a finger or away from unsaved words. */
+    async showPushed(context) {
+      if (!context?.view || this.dom.visibilityState === "hidden") return;
+      if (this.gesture.state !== "idle" || this.dragController?.active || this.editorDirty || this.transcriptEditor) return;
+      await this.navigate(context.view, context);
+      this.win.scrollTo?.(0, 0);
     }
     /** A screen the server composed on request («покажи …»): drawn as it arrived. */
     show({ context, document: document2 }) {
@@ -2491,8 +2504,36 @@ button:focus-visible,a:focus-visible{outline:3px solid #007aff;outline-offset:3p
         row.onclick = () => this.navigate("edit", { taskId: child.id || child.taskId });
         children.append(row);
       }
+      this.renderBrief(p);
       this.renderTaskThread(p);
       this.renderGrok(p);
+    }
+    /** The brief of the task and the comments on it, above its thread. */
+    renderBrief(p) {
+      let section = this.$("task-page-brief");
+      if (!section) {
+        section = this.node("section", { id: "task-page-brief", className: "v02-brief" });
+        section.append(this.node("h3", {}, "\u0411\u0440\u0438\u0444"), this.node("div", { id: "task-brief-text", className: "v02-brief-text" }));
+        const comments = this.node("section", { id: "task-page-comments", className: "v02-brief" });
+        comments.append(this.node("h3", {}, "\u041A\u043E\u043C\u043C\u0435\u043D\u0442\u0430\u0440\u0438\u0438"), this.node("div", { id: "task-comment-list", className: "v02-task-log-list" }));
+        this.$("task-page").querySelector(".task-page-body").append(section, comments);
+      }
+      const asked = this.viewContext.focus === "brief";
+      section.hidden = !p.taskId || !(p.brief || asked);
+      const text = this.$("task-brief-text");
+      text.replaceChildren(p.brief ? this.grokText(p.brief) : this.node("div", { className: "v02-task-log-empty" }, "\u0411\u0440\u0438\u0444\u0430 \u043F\u043E\u043A\u0430 \u043D\u0435\u0442."));
+      this.$("task-page-comments").hidden = !p.comments?.length;
+      const list = this.$("task-comment-list");
+      list.replaceChildren();
+      for (const comment of p.comments || []) {
+        const row = this.node("div", { className: "v02-comment" });
+        row.append(this.node("div", { className: "v02-task-log-time" }, grokTime(comment.at)), this.grokText(comment.text));
+        list.append(row);
+      }
+      if (asked) {
+        delete this.viewContext.focus;
+        section.scrollIntoView?.({ block: "start" });
+      }
     }
     /** What the person said holding this task, oldest first, like a thread. A tap opens the
      *  action, where what the model did with the phrase can be seen, corrected or rolled back.
@@ -3934,7 +3975,7 @@ class AudioProcessingWorklet extends AudioWorkletProcessor {
         const calls = frame.toolCall.functionCalls || [];
         const askedAt = Date.now();
         const spokeAt = current.spokeAt || askedAt;
-        if (calls.length && calls.every((call) => call.name === "showTasks")) {
+        if (calls.length && calls.every((call) => call.name === "showTasks" || call.name === "showBrief")) {
           current.muted = true;
           current.turn.active = false;
           if (modelSpeaking(current.streamer)) current.streamer.stop();
@@ -4066,7 +4107,7 @@ class AudioProcessingWorklet extends AudioWorkletProcessor {
   async function bootstrap() {
     const client = new Client({ view: "frontier" });
     window.__voiceListClient = client;
-    document.documentElement.dataset.previewBuildHash = false ? "v02-dev" : "v02-bb81ec157aadb054";
+    document.documentElement.dataset.previewBuildHash = false ? "v02-dev" : "v02-aab155bd241939f3";
     await client.connect();
     const $ = (id) => document.getElementById(id);
     const live = createLiveVoice({

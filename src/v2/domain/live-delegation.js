@@ -36,6 +36,8 @@ export function confirmText(command, items = []) {
       return command.payload?.status === 'Info' ? 'Заметка добавлена' : `Добавил: ${spoken(command.payload?.title)}`;
     case 'setStatus': return subject ? `${subject} ${STATUS_WORDS[command.payload?.status] || 'готово'}` : 'Сделал';
     case 'setDeadline': return subject ? `${subject} до ${shortDate(command.payload?.deadline)}` : 'Срок стоит';
+    case 'addComment': return subject ? `${subject}: комментарий добавлен` : 'Комментарий добавлен';
+    case 'setBrief': return subject ? `${subject}: бриф записан` : 'Бриф записан';
     case 'editItem': return `Теперь ${spoken(command.payload?.title)}`;
     case 'setParent': return subject ? `${subject} перенесена` : 'Перенёс';
     default: return 'Готово';
@@ -55,7 +57,7 @@ export function deliveryFor({ elapsedMs, active, failed, answer = false, text })
 }
 
 const SERVICE_WORDS = new Set(['добавил', 'теперь', 'заметка', 'добавлена', 'срок', 'стоит', 'промпт', 'изменён', 'перенёс',
-  'перенесена', 'сделал', 'готово', 'открыта', 'фокусе', 'паузе', 'архиве', 'января', 'февраля', 'марта', 'апреля',
+  'перенесена', 'комментарий', 'добавлен', 'бриф', 'записан', 'сделал', 'готово', 'открыта', 'фокусе', 'паузе', 'архиве', 'января', 'февраля', 'марта', 'апреля',
   'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря']);
 
 /** The words of a confirmation as stems that survive most Russian endings: «Голден на паузе»

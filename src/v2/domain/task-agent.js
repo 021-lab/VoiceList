@@ -2,6 +2,7 @@ import { parseCommand, toCommand } from '../../command-resolver.js';
 import { findCandidates } from '../../resolver.js';
 import { adaptSnapshot } from '../../snapshot-adapter.js';
 import { clone, fail } from './contracts.js';
+import { withoutNotes } from './task-brief.js';
 
 /** Everything needed to correct another model's work, gathered from the journal.
  *
@@ -47,7 +48,7 @@ function correctionOf({ entry, graph, journal }) {
   // The rows as they changed, not a list of field names: a correction is judged against what
   // the list looks like now, and «изменены title, status» says nothing about what it became.
   const shown = (task) => task && Object.fromEntries(
-    ['title', 'status', 'parentId', 'deadline', 'tags'].filter(field => task[field] !== undefined && task[field] !== '')
+    ['title', 'status', 'parentId', 'deadline', 'tags', 'brief', 'comments'].filter(field => task[field] !== undefined && task[field] !== '')
       .map(field => [field, task[field]])
   );
   const changed = outcomes.flatMap(item => item.changes || []).map(change => change.fields
@@ -101,7 +102,7 @@ export class TaskAgent {
         ...(() => { const { status, error, target: acted } = journal.action(root); return { status, error, target: acted }; })()
       } : null,
       correction: correctionOf({ entry, graph, journal }),
-      history, tasks: clone(graph.items), graphRevision: graph.revision, today: new Date().toISOString().slice(0, 10)
+      history, tasks: clone(graph.items.map(withoutNotes)), graphRevision: graph.revision, today: new Date().toISOString().slice(0, 10)
     };
   }
   async invoke(modelContext) {
@@ -138,7 +139,7 @@ export class TaskAgent {
       }
     }
     const taskIds = new Set((modelContext.tasks || []).map(task => task.id));
-    const targetCommands = new Set(['addChild', 'editItem', 'setStatus', 'setParent', 'setTags', 'setDeadline', 'toggleCollapse', 'deleteItem']);
+    const targetCommands = new Set(['addChild', 'editItem', 'setStatus', 'setParent', 'setTags', 'setDeadline', 'toggleCollapse', 'deleteItem', 'addComment', 'setBrief']);
     const parsedCommands = clone(commands).map(command => {
       if (targetCommands.has(command.command) && !taskIds.has(command.actId) && taskIds.has(modelContext.target)) command.actId = modelContext.target;
       // A task created while another one is in hand stays in that branch. The prompt asks for

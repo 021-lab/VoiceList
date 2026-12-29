@@ -1,5 +1,6 @@
 import { createInterpreter } from '../../list-interpreter.js';
 import { clone, fail, stable, statuses, graphCommands } from './contracts.js';
+import { commentText, nextBrief } from './task-brief.js';
 
 const inbox = { id: 'inbox', parentId: null, order: 0, status: 'Open', title: 'Входящие', collapsed: false, tags: [] };
 export const FIRST_TASK_ID_SEQUENCE = 1000;
@@ -75,6 +76,12 @@ export class TaskGraph {
       if (command === 'editItem' && !('title' in payload)) fail('INVALID_INPUT', 'В команде переименования нет нового названия');
       if ((['addItem', 'addChild'].includes(command) || (command === 'editItem' && 'title' in payload)) && (typeof payload.title !== 'string' || !payload.title.trim())) fail('INVALID_INPUT', 'Введите название');
       if (command === 'setStatus' && !statuses.includes(payload.status)) fail('INVALID_INPUT', 'Неизвестный статус');
+      // Checked here, before the interpreter: it only writes what was already found valid.
+      if (command === 'addComment') commentText(payload.text);
+      if (command === 'setBrief') {
+        if (typeof payload.text !== 'string') fail('INVALID_INPUT', 'Нет текста брифа');
+        nextBrief(target.brief?.text || '', payload.text, payload.mode);
+      }
       if (command === 'reorderItems') {
         if (!Array.isArray(payload.arranged) || payload.arranged.some(x => !next.some(n => n.id === x.id) || Object.keys(x).some(k => !['id','order','parentId'].includes(k)) || !Number.isFinite(x.order))) fail('INVALID_INPUT', 'Некорректное перемещение');
         if (payload.arranged.some(x => x.id === 'inbox' && x.parentId != null)) fail('PROTECTED', 'Входящие остаются в корне');

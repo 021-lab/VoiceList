@@ -7,10 +7,10 @@ const SOURCES = { 'gpt-live': 'GPT-Live', 'gemini-live': 'Gemini', agent: 'те�
 const VERBS = {
   addItem: 'добавить', addChild: 'добавить внутрь', setStatus: 'статус', setDeadline: 'срок', editItem: 'переименовать',
   setParent: 'перенести', setTags: 'метка', deleteItem: 'удалить', reorderItems: 'переставить', undo: 'отменить последнее',
-  rollbackAction: 'откатить действие'
+  rollbackAction: 'откатить действие', addComment: 'комментарий к', setBrief: 'бриф'
 };
 /** Button presses, MCP calls and benchmarks are not part of a conversation. */
-const QUIET_SOURCES = new Set(['ui', 'mcp', 'bench']);
+const QUIET_SOURCES = new Set(['ui', 'mcp', 'api', 'bench']);
 
 export const HISTORY_LINES = 80;
 
@@ -45,6 +45,7 @@ function describe(command, titles, entry, technical) {
   if (name === 'addTree') return `добавить ${quoted(p.title)} с подзадачами ${(p.subtasks || []).map(step => quoted(step, 60)).join(', ')}${command.actId ? ` в ${target}` : ''}`;
   if (name === 'editItem') return `${verb} ${target} → ${quoted(p.title)}`;
   if (name === 'setParent') return `${verb} ${target} ${p.parentId == null ? 'в корень' : `под ${quoted(titles.get(p.parentId), 60) || 'удалённую задачу'}`}`;
+  if (name === 'addComment' || name === 'setBrief') return `${verb} ${target}: ${quoted(p.text, 120)}`;
   if (name === 'setDeadline') return `${verb} ${target} ${p.deadline || 'снят'}`;
   if (name === 'setTags') return `${verb} ${target} ${p.tag || (p.tags || []).join(', ')}`.trim();
   return [verb, target, p.status].filter(Boolean).join(' ');

@@ -230,7 +230,7 @@ export function createGeminiVoice({
       const askedAt = Date.now();
       const spokeAt = current.spokeAt || askedAt;
       // Set before any await: the model's audio keeps arriving while the call is out.
-      if (calls.length && calls.every(call => call.name === 'showTasks')) {
+      if (calls.length && calls.every(call => call.name === 'showTasks' || call.name === 'showBrief')) {
         current.muted = true;
         current.turn.active = false;
         if (modelSpeaking(current.streamer)) current.streamer.stop();

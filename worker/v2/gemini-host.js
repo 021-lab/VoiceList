@@ -13,6 +13,7 @@ import {
 } from '../../src/v2/domain/gemini-live.js';
 import { toTaskCommand } from '../../src/v2/domain/live-session.js';
 import { fail, safeError } from '../../src/v2/domain/contracts.js';
+import { readBrief } from '../../src/v2/domain/task-brief.js';
 
 /** A client can report whatever it likes; the log takes frames in bounded batches so a
  *  chatty or hostile page cannot fill the database in one request. */
@@ -176,7 +177,7 @@ export class GeminiHost {
     this.record({ type: 'gm.tool.call', name: call.name, arguments: call.arguments || {}, callId: call.id || '' }, 'in', sessionId);
 
     // A read changes nothing and its answer goes stale, so only changes are guarded.
-    const key = ['getFrontier', 'getHistory', 'showTasks'].includes(call.name) ? null : changeKey(call.name, call.arguments);
+    const key = ['getFrontier', 'getHistory', 'getBrief', 'showTasks', 'showBrief'].includes(call.name) ? null : changeKey(call.name, call.arguments);
     const seen = key ? this.recent.get(key) : null;
     if (seen && this.now().getTime() - seen.at < REPEAT_WINDOW_MS) {
       this.record({ type: 'gm.tool.repeat', name: call.name, callId: call.id || '', response: seen.response }, 'out', sessionId);
@@ -190,6 +191,12 @@ export class GeminiHost {
         const shown = await this.services.showTasks(call.arguments || {}, today);
         screen = shown.screen;
         response = { status: 'shown', count: shown.count, note: 'Список уже на экране. Ничего не говори.' };
+      } else if (call.name === 'showBrief') {
+        screen = (await this.services.showBrief(call.arguments?.taskId)).screen;
+        response = { status: 'shown', note: 'Бриф уже на экране. Ничего не говори.' };
+      } else if (call.name === 'getBrief') {
+        const { status: taskStatus, ...brief } = readBrief(await this.services.readItems(), call.arguments?.taskId);
+        response = { status: 'ok', taskStatus, ...brief };
       } else if (call.name === 'getFrontier') {
         response = { status: 'ok', frontier: await this.services.readFrontier() };
       } else if (call.name === 'getHistory') {

@@ -35,6 +35,8 @@ X — текст действия, из которого убраны тольк
 Создание: «добавь», «создай», «новая задача», «запиши», «надо» + X — или дело без слова-команды, названное существительным или инфинитивом («купить хлеб», «ремонт крыши») → новая задача X, место — по правилу выше.
 Повелительная форма без слова-команды («включи», «закажи», «найди мне») — просьба к тебе, а не задача → notDone.
 Заметка: «заметка», «запомни», «инфо» + новый текст X → addInfo(T или #имя, X).
+Комментарий: «комментарий», «коммент», «прокомментируй» + текст X → addComment(T или #имя, X).
+Бриф: «бриф» + текст X → setBrief(T или #имя, X); «в бриф», «добавь в бриф», «допиши в бриф» → setBrief(T или #имя, X, append).
 Переименование: «переименуй [в]», «измени на», «назови [её]», «исправь на» + X → editItem(T, X); «переименуй <имя> в X» → editItem(#имя, X).
 Статус → setStatus(цель, S):
   Done — готово, сделано, выполнено; <имя> + глагол прошедшего времени («купил», «отправил»)
@@ -64,7 +66,7 @@ X — текст действия, из которого убраны тольк
  *  the correcting model call the same tools, and a call becomes a command through the same
  *  toTaskCommand, so the shape of a command is the code's job and never the model's: a model
  *  that wrote its own JSON once put a new title beside the command instead of in its payload. */
-const TASK_TOOL_NAMES = new Set(['addItem', 'addChild', 'addInfo', 'setStatus', 'setDeadline', 'editItem', 'setParent']);
+const TASK_TOOL_NAMES = new Set(['addItem', 'addChild', 'addInfo', 'setStatus', 'setDeadline', 'editItem', 'setParent', 'addComment', 'setBrief']);
 const TASK_TOOLS = LIVE_TOOLS.filter(tool => TASK_TOOL_NAMES.has(tool.name))
   .map(({ name, description, parameters }) => ({ type: 'function', function: { name, description, parameters } }));
 /** The text agent's own tool. A model answering without reasoning writes no text beside its

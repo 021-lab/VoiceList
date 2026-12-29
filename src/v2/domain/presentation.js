@@ -5,6 +5,7 @@ import { adaptSnapshot } from '../../snapshot-adapter.js';
 import { clone, views } from './contracts.js';
 import { selectTasks, showCaption } from './show-tasks.js';
 import { taskThread } from './task-log.js';
+import { withoutNotes } from './task-brief.js';
 const node = (type, id, props = {}, children = []) => ({ type, id, props, children });
 const statusOrder = ['Focus', 'Open', 'Pause', 'Info', 'Done', 'Archive'];
 const statusLabels = { Open: 'Открыта', Focus: 'В фокусе', Pause: 'На паузе', Done: 'Выполнена', Archive: 'В архиве', Info: 'Информация' };
@@ -14,6 +15,7 @@ const commandLabels = {
   setDeadline: 'Изменить срок', toggleCollapse: 'Свернуть или развернуть задачу',
   deleteItem: 'Удалить задачу', reorderItems: 'Изменить порядок задач',
   importWorkflowyTree: 'Импортировать дерево задач', addTree: 'Добавить задачу с подзадачами',
+  addComment: 'Добавить комментарий', setBrief: 'Изменить бриф',
   replaceItems: 'Заменить список задач', // TEMPORARY (перенос v1 → v2)
   rollbackAction: 'Откатить действие и все его корректировки', undo: 'Откатить действие и все его корректировки',
   showList: 'Открыть список', showFrontier: 'Открыть фронтир', showActionLog: 'Открыть журнал действий',
@@ -55,6 +57,8 @@ function commandFields(command, byId) {
   if (command?.command === 'setParent') return [{ label: 'Новый родитель', value: payload.parentId == null ? 'Корень списка' : textValue(payload.parentId, byId) }];
   if (command?.command === 'setTags') return [{ label: 'Тег', value: textValue(payload.tag ?? payload.tags, byId) }];
   if (command?.command === 'setDeadline') return [{ label: 'Новый срок', value: textValue(payload.deadline, byId) }];
+  if (command?.command === 'addComment') return [{ label: 'Комментарий', value: textValue(payload.text, byId) }];
+  if (command?.command === 'setBrief') return [{ label: payload.mode === 'append' ? 'Дописано в бриф' : 'Бриф', value: textValue(payload.text, byId) }];
   if (command?.command === 'showSearch') return [{ label: 'Поисковый запрос', value: textValue(payload.query, byId) }];
   if (command?.command === 'reorderItems') {
     const arranged = Array.isArray(payload.arranged) ? payload.arranged : [];
@@ -118,8 +122,8 @@ export class Presentation {
     };
     const inTree = (item) => item.status !== 'Archive' && (item.status !== 'Done' || (groups.get(item.id) || []).some(holdsWork));
     const task = (item, level = 0, hidden = false) => node('task', 'task:' + item.id, {
-      ...clone(item), taskId: item.id, level, hidden, hasChildren: (groups.get(item.id) || []).some(inTree),
-      parent: item.parentId ? clone(byId.get(item.parentId)) : { id: '__root__', title: 'Мой список', status: 'Open' },
+      ...clone(withoutNotes(item)), taskId: item.id, level, hidden, hasChildren: (groups.get(item.id) || []).some(inTree),
+      parent: item.parentId && byId.get(item.parentId) ? clone(withoutNotes(byId.get(item.parentId))) : { id: '__root__', title: 'Мой список', status: 'Open' },
       allowedActions: ['editItem','setStatus','setParent','setDeadline','setTags','addChild','toggleCollapse','reorderItems']
     });
     let body;
@@ -161,8 +165,9 @@ export class Presentation {
       body = !item && !isAdd ? node('text', 'screen:missing', { text: 'Задача не найдена' }) : node('task-editor', item ? 'task:' + item.id : 'screen:add', {
         ...(item ? clone(item) : { title: '', status: 'Open' }),
         taskId: item?.id || null, mode: isAdd ? 'add' : 'edit', parentId: context.parentId || item?.parentId || null,
-        parent: byId.get(item?.parentId || context.parentId) || null,
-        subtasks: clone(groups.get(item?.id) || []).filter(x => x.status !== 'Archive').sort((a,b) => statusOrder.indexOf(a.status) - statusOrder.indexOf(b.status) || a.order - b.order),
+        parent: byId.get(item?.parentId || context.parentId) ? withoutNotes(byId.get(item?.parentId || context.parentId)) : null,
+        ...(item ? { brief: item.brief?.text || '', briefUpdatedAt: item.brief?.at || null, comments: clone(item.comments || []) } : {}),
+        subtasks: clone((groups.get(item?.id) || []).map(withoutNotes)).filter(x => x.status !== 'Archive').sort((a,b) => statusOrder.indexOf(a.status) - statusOrder.indexOf(b.status) || a.order - b.order),
         parentOptions: items.filter(x => x.id !== item?.id && x.status !== 'Archive').map(x => ({ id: x.id, title: x.title })),
         ...(item ? { thread: taskThread(journal, item.id) } : {})
       });
@@ -176,7 +181,7 @@ export class Presentation {
         props.focusHighlights = result.focusHighlights.map(x => ({ id: x.id, title: x.title }));
       } else if (view === 'show') {
         rows = selectTasks(items, context).map(x => task(x));
-        props.caption = showCaption(context, rows.length);
+        props.caption = showCaption(context, rows.length, items);
       } else if (view === 'search') {
         rows = findCandidates(context.query || '', adaptSnapshot(items)).map(x => byId.get(x.id)).filter(x => x && x.status !== 'Archive').map(x => task(x));
         props.query = context.query || '';

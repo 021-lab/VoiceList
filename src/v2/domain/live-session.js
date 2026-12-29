@@ -170,6 +170,18 @@ export const LIVE_TOOLS = [
     parameters: { type: 'object', properties: { taskId, parentId: { type: ['string', 'null'], description: 'Новый родитель либо null для корня.' } }, required: ['taskId', 'parentId'], additionalProperties: false }
   },
   {
+    type: 'function', name: 'addComment', description: 'Добавить комментарий к задаче. Название и статус задачи не меняются.',
+    parameters: { type: 'object', properties: { taskId, text: { type: 'string', description: 'Текст комментария словами пользователя.' } }, required: ['taskId', 'text'], additionalProperties: false }
+  },
+  {
+    type: 'function', name: 'setBrief', description: 'Создать или обновить бриф задачи: цель, контекст, что должно получиться, ограничения.',
+    parameters: { type: 'object', properties: { taskId, text: { type: 'string', description: 'Текст брифа. При replace — весь новый бриф, при append — только добавка.' }, mode: { type: 'string', enum: ['replace', 'append'], description: 'replace — записать заново (по умолчанию), append — дописать в конец.' } }, required: ['taskId', 'text'], additionalProperties: false }
+  },
+  {
+    type: 'function', name: 'getBrief', description: 'Прочитать бриф задачи, комментарии к ней и подзадачи. Ничего не меняет.',
+    parameters: { type: 'object', properties: { taskId }, required: ['taskId'], additionalProperties: false }
+  },
+  {
     type: 'function', name: 'getFrontier', description: 'Прочитать текущий фронтир задач. Ничего не меняет.',
     parameters: { type: 'object', properties: {}, required: [], additionalProperties: false }
   },
@@ -223,6 +235,11 @@ export const TASK_RULES = `
   addTaskWithSubtasks: «разблокировать аккаунт, а потом послать деньги Маше» →
   addTaskWithSubtasks("inbox", "Послать деньги Маше", ["Разблокировать аккаунт"]).
   Цель уже в таблице — addChild(цель, A).
+- «Комментарий», «коммент» к задаче — addComment, слова пользователя без слова «комментарий».
+  Это не подзадача и не заметка: «заметка», «запомни» — addInfo.
+- Бриф задачи: «создай бриф», «запиши в бриф» — setBrief. Прежде чем менять существующий бриф,
+  прочитай его getBrief: дописать — mode append, исправить или переписать — replace с полным
+  новым текстом. «Что в брифе», «прочитай бриф» — getBrief и коротко перескажи.
 - О прошлых разговорах («что ты сделал», «что я говорил», «что было раньше») — прочитай
   getHistory. Не отвечай, что прошлого нет и доступа к нему нет.
 `.trim();
@@ -354,6 +371,11 @@ function buildTaskCommand(name, args, source) {
     }
     case 'setDeadline':
       return { actId: requireText(args.taskId, 'taskId'), actType: 'task', command: 'setDeadline', payload: { deadline: requireText(args.deadline, 'deadline') }, source };
+    case 'addComment':
+      return { actId: requireText(args.taskId, 'taskId'), actType: 'task', command: 'addComment', payload: { text: requireText(args.text, 'text') }, source };
+    case 'setBrief':
+      return { actId: requireText(args.taskId, 'taskId'), actType: 'task', command: 'setBrief',
+        payload: { text: requireText(args.text, 'text'), mode: args.mode === 'append' ? 'append' : 'replace' }, source };
     case 'editItem':
       return { actId: requireText(args.taskId, 'taskId'), actType: 'task', command: 'editItem', payload: { title: requireText(args.title, 'title') }, source };
     case 'setParent':

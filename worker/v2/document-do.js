@@ -1,5 +1,7 @@
 import { Agent } from 'agents';
-import { showContext } from '../../src/v2/domain/show-tasks.js';
+import { showContext, todayIn } from '../../src/v2/domain/show-tasks.js';
+import { readBrief } from '../../src/v2/domain/task-brief.js';
+import { TaskActions } from './task-actions.js';
 import { DocumentRuntime } from '../../src/v2/domain/document-runtime.js';
 import { formatHistory } from '../../src/v2/domain/history.js';
 import { safeError, fail } from '../../src/v2/domain/contracts.js';
@@ -177,6 +179,7 @@ export class ListDocumentDO extends Agent {
         readFrontier: async () => this.getTaskFrontier(),
         readHistory: async () => this.readHistory(),
         showTasks: async (args, today) => this.showTasks(args, today),
+        showBrief: async (taskId) => this.showBrief(taskId),
         applyCommand: async (command, message, corrects) => this.port.applyCommand(command, {message, corrects}),
         recordSpeech: (speech) => this.runtime.recordSpeech(speech)
       }
@@ -185,12 +188,44 @@ export class ListDocumentDO extends Agent {
   }
   /** The screen a «покажи» asks for, composed here so the page gets it with the tool's answer
    *  instead of going back for it. */
-  showTasks(args, today) {
-    const context = showContext(args, today);
+  showTasks(args, today) { return this.composeScreen(showContext(args, today || this.today())); }
+  showBrief(taskId) {
+    const { taskId: id } = readBrief(this.runtime.graph.read().items, taskId);
+    return this.composeScreen({ view: 'edit', taskId: id, focus: 'brief' });
+  }
+  today() { return todayIn(this.env.TIME_ZONE || 'Asia/Bangkok'); }
+  composeScreen(context) {
     const document = this.getDocument(context);
     const list = (node) => node.type === 'task-list' ? node : (node.children || []).map(list).find(Boolean);
     const rows = list(document.root)?.children || [];
     return { screen: { context, document }, count: rows.filter(row => !row.props.hidden).length };
+  }
+  /** A «show» that came over the API or MCP: every open page is told to open the screen.
+   *  Returns how many pages were told, so the caller knows whether anyone saw it. */
+  pushScreen(context) {
+    const signal = JSON.stringify({type:'show', context});
+    let screens = 0;
+    for (const connection of this.getConnections()) {
+      if (!this.isWatcher(connection)) continue;
+      try { connection.send(signal); screens++; } catch {}
+    }
+    return screens;
+  }
+  get actions() {
+    this.taskActions ||= new TaskActions({
+      port: () => this.port, items: () => this.runtime.graph.read().items, today: () => this.today(),
+      compose: (context) => this.composeScreen(context), push: (context) => this.pushScreen(context)
+    });
+    return this.taskActions;
+  }
+  /** The task API: one method per route, errors travel back as values so their code survives
+   *  the call into the object. */
+  async taskApi(name, args) {
+    try {
+      const result = await this.actions[name](args);
+      if (['comment', 'setBrief'].includes(name)) this.broadcastState();
+      return {ok:true, result};
+    } catch (error) { return {ok:false, error:safeError(error)}; }
   }
   /** One voice session at a time: two models listening to the same microphone would both
    *  answer, and the log would interleave two conversations about one list. */
@@ -413,12 +448,12 @@ export class ListDocumentDO extends Agent {
   setCorrectionModel(model) { return this.liveSettings.setCorrectionModel(model); }
   async onRequest(request) {
     if (new URL(request.url).pathname === '/mcp') {
-      const response = await handleMcpRequest(request, this.port); this.broadcastState(); return response;
+      const response = await handleMcpRequest(request, this.port, this.actions); this.broadcastState(); return response;
     }
     return new Response('Not found',{status:404});
   }
   async mcpRequest(request) {
-    const response = await handleMcpRequest(request, this.port);
+    const response = await handleMcpRequest(request, this.port, this.actions);
     this.broadcastState(); return response;
   }
   async transcribe(audio, contentType, target) {

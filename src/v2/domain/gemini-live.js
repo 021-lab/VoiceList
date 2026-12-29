@@ -92,30 +92,45 @@ export const GEMINI_TOOL_NAMES = LIVE_TOOLS
  *  write tools block until they answer. Reading the frontier changes nothing and can run
  *  while the model keeps talking. */
 const BLOCKING_TOOLS = new Set(GEMINI_TOOL_NAMES.filter(name => name !== 'getFrontier'));
+const READ_TOOLS = new Set(['getBrief']);
 
-/** Only Gemini has it: its tool calls pass through the page, which is what redraws. */
+/** Only Gemini has them: its tool calls pass through the page, which is what redraws. */
 export const SHOW_TOOL = {
   type: 'function', name: 'showTasks',
-  description: 'Показать задачи на экране. Список на экране заменяется найденными. Ничего не меняет в задачах.',
+  description: 'Показать часть задач на экране. Список на экране заменяется найденными. Условия складываются. Ничего не меняет в задачах.',
   parameters: { type: 'object', properties: {
-    filter: { type: 'string', enum: SHOW_FILTERS, description: 'focus — в фокусе; frontier — фронтир; pause — на паузе; today — срок сегодня; overdue — просроченные; search — по теме или словам; all — весь список.' },
-    query: { type: 'string', description: 'Для search: тема словами пользователя, например «поездки».' },
-    taskIds: { type: 'array', items: { type: 'string' }, description: 'Для search: id всех подходящих по смыслу задач из таблицы.' }
-  }, required: ['filter'] }
+    filter: { type: 'string', enum: SHOW_FILTERS, description: 'Готовый фильтр: focus — в фокусе; frontier — фронтир; pause — на паузе; today, tomorrow — срок сегодня, завтра; week — срок в ближайшие 7 дней; overdue — просроченные; search — только поиск по условиям ниже; all — весь список.' },
+    query: { type: 'string', description: 'Тема или слова пользователя, например «поездки».' },
+    taskIds: { type: 'array', items: { type: 'string' }, description: 'id всех подходящих по смыслу задач из таблицы, когда задана тема.' },
+    parentId: { type: 'string', description: 'Только задачи внутри этой задачи: id из таблицы.' },
+    status: { type: 'string', enum: ['Open', 'Focus', 'Pause', 'Done', 'Archive', 'Info'], description: 'Только с этим статусом.' },
+    tag: { type: 'string', description: 'Только с этим тегом.' },
+    dueFrom: { type: 'string', description: 'Срок не раньше даты YYYY-MM-DD.' },
+    dueTo: { type: 'string', description: 'Срок не позже даты YYYY-MM-DD.' }
+  } }
 };
+
+export const SHOW_BRIEF_TOOL = {
+  type: 'function', name: 'showBrief',
+  description: 'Открыть на экране задачу с её брифом и комментариями. Ничего не меняет.',
+  parameters: { type: 'object', properties: { taskId: { type: 'string', description: 'Точный идентификатор задачи из таблицы.' } }, required: ['taskId'] }
+};
+export const SCREEN_TOOLS = [SHOW_TOOL, SHOW_BRIEF_TOOL];
 
 /** Kept outside the editable prompt: a saved prompt of the owner's must not lose it. */
 export const SHOW_RULES = `
 Показ на экране:
 - Реплика со словом «покажи» («покажи в фокусе», «покажи фронтир», «покажи что на паузе»,
-  «покажи на сегодня», «покажи просроченные», «покажи про поездки») — сразу вызови showTasks.
-  Это не изменение списка и не повод переспрашивать.
+  «покажи на сегодня», «покажи просроченные», «покажи про поездки», «покажи на неделю в
+  ремонте») — сразу вызови showTasks. Это не изменение списка и не повод переспрашивать.
+- «Покажи бриф <задачи>», «открой бриф» — showBrief. «Что в брифе», «прочитай бриф» — это не
+  показ: getBrief и ответь голосом.
 - Молчи: ни звука до вызова и после результата. Ответ — только экран. Не называй задачи и их
   число, не говори «показываю» и «готово».
-- Даты и сроки для today и overdue сервер проверяет сам, не отказывайся из-за того, что их нет
-  в таблице.
-- По теме (filter search) передай в taskIds все задачи таблицы, подходящие по смыслу: про
-  поездки — билеты, отели, визы, паром, названия городов.
+- Даты и сроки для today, tomorrow, week и overdue сервер проверяет сам, не отказывайся из-за
+  того, что их нет в таблице.
+- По теме передай в taskIds все задачи таблицы, подходящие по смыслу: про поездки — билеты,
+  отели, визы, паром, названия городов.
 `.trim();
 
 /** Gemini takes an OpenAPI subset, not JSON Schema: it has no additionalProperties and no
@@ -153,17 +168,17 @@ const HEARD_ARGUMENT = {
 };
 
 export function geminiFunctionDeclarations(tools = LIVE_TOOLS) {
-  return [...tools.filter(tool => GEMINI_TOOL_NAMES.includes(tool.name)), SHOW_TOOL]
+  return [...tools.filter(tool => GEMINI_TOOL_NAMES.includes(tool.name)), ...SCREEN_TOOLS]
     .map(tool => {
       const parameters = toGeminiSchema(tool.parameters);
       // Only on the tools that change something: a read leaves nothing in the journal to
       // explain. Not required, because a call without it is still a call worth making.
-      if (BLOCKING_TOOLS.has(tool.name) && tool !== SHOW_TOOL) parameters.properties = { ...parameters.properties, heard: HEARD_ARGUMENT };
+      if (BLOCKING_TOOLS.has(tool.name) && !READ_TOOLS.has(tool.name)) parameters.properties = { ...parameters.properties, heard: HEARD_ARGUMENT };
       return {
         name: tool.name,
         // Next to showTasks the plain «прочитать фронтир» caught «покажи фронтир» as well.
         description: tool.name === 'getFrontier' ? `${tool.description} Только чтобы ответить голосом: на «покажи фронтир» вызывай showTasks.` : tool.description,
-        behavior: BLOCKING_TOOLS.has(tool.name) || tool === SHOW_TOOL ? 'BLOCKING' : 'NON_BLOCKING',
+        behavior: BLOCKING_TOOLS.has(tool.name) || SCREEN_TOOLS.includes(tool) ? 'BLOCKING' : 'NON_BLOCKING',
         parameters
       };
     });

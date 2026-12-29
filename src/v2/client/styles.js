@@ -31,6 +31,7 @@ export const clientStyles = `
 .task-page-subtask{cursor:pointer}.v02-action-label{font-weight:600}.action-log-row{cursor:pointer}.list-item-wrapper{touch-action:pan-y}
 button:focus-visible,a:focus-visible{outline:3px solid #007aff;outline-offset:3px}.v02-action-page small{color:#555}
 @media(max-width:520px){.v02-action-body{padding:16px 12px 28px}.v02-journal-record{border-radius:14px;padding-right:13px}.v02-command-field{grid-template-columns:1fr;gap:3px}.v02-correction-form{align-items:stretch;flex-direction:column}.v02-correction-form button{align-self:flex-end}}
+.v02-brief{margin-top:20px}.v02-brief h3{margin:0 0 10px;font-size:17px}.v02-brief-text,.v02-comment{background:#fff;border-radius:14px;padding:11px 14px;font-size:15px;line-height:1.4;overflow-wrap:anywhere}.v02-comment{display:grid;gap:5px}.v02-brief .v02-grok-text{white-space:pre-wrap}
 .v02-task-log{margin-top:20px}.v02-task-log h3{margin:0 0 10px;font-size:17px}.v02-task-log-list{display:flex;flex-direction:column;gap:10px}
 .v02-task-log-row{background:#fff;border-radius:14px;padding:11px 14px;cursor:pointer;display:grid;gap:5px;font-size:15px;line-height:1.4;overflow-wrap:anywhere}
 .v02-task-log-time,.v02-task-log-empty{font-size:12px;color:#8e8e93}.v02-task-log-row{white-space:pre-wrap}

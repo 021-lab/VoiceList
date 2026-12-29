@@ -48,6 +48,8 @@ function buildLabel(command, payload = {}) {
   if (command === 'deleteItem') return 'Удалена задача';
   if (command === 'setTags') return `Изменены теги: ${payload.tag}`;
   if (command === 'setDeadline') return `Дедлайн: ${payload.deadline}`;
+  if (command === 'addComment') return `Комментарий: ${payload.text}`;
+  if (command === 'setBrief') return 'Обновлён бриф задачи';
   if (command === 'toggleCollapse') return 'Переключено сворачивание';
   if (command === 'reorderItems') return 'Изменён порядок списка';
   if (command === 'importWorkflowyTree') return `Импортировано дерево Workflowy: ${payload.tree?.title || 'без названия'}`;
@@ -206,6 +208,20 @@ export function createInterpreter({ createItemId = randomId, createLogId = creat
       } else if (input.command === 'setStatus') {
         const item = nextItems.find((candidate) => candidate.id === input.actId);
         if (item && STATUS_VALUES.has(payload.status)) item.status = payload.status;
+      } else if (input.command === 'addComment') {
+        const item = nextItems.find((candidate) => candidate.id === input.actId);
+        const text = String(payload.text || '').trim();
+        if (!item || !text) return noChange();
+        const comments = item.comments || [];
+        item.comments = [...comments, { id: `c${comments.length + 1}`, at: now().toISOString(), text }];
+      } else if (input.command === 'setBrief') {
+        const item = nextItems.find((candidate) => candidate.id === input.actId);
+        if (!item) return noChange();
+        const text = payload.mode === 'append' && item.brief?.text
+          ? `${item.brief.text}\n${String(payload.text || '').trim()}` : String(payload.text || '').trim();
+        if (text === (item.brief?.text || '')) return noChange();
+        if (text) item.brief = { text, at: now().toISOString() };
+        else delete item.brief;
       } else if (input.command === 'setDeadline') {
         const item = nextItems.find((candidate) => candidate.id === input.actId);
         if (!item || !isDeadline(payload.deadline)) return noChange();

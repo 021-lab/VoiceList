@@ -293,3 +293,23 @@ updatedAt, url}`.
 | `grok_pages` | Страницы Грока (тела — в R2 `GROK_PAGES`) |
 
 Ключи и промпты — в KV-хранилище объекта (`voicelist.*`).
+
+## Показ, комментарии и бриф (v0.2, 2026-12-29)
+
+| Запрос | Что делает | MCP |
+|---|---|---|
+| `GET /api/tasks/find` | найти часть задач | `voicelist_find_tasks` |
+| `POST /api/tasks/show` | показать найденное на всех открытых страницах | `voicelist_show_tasks` |
+| `POST /api/tasks/show` с `{"brief":"<id>"}` | открыть на них задачу с брифом | `voicelist_show_brief` |
+| `POST /api/tasks/comment` `{id,text}` | добавить комментарий | `voicelist_add_comment` |
+| `GET /api/tasks/brief?id=` | бриф, комментарии, подзадачи | `voicelist_get_brief` |
+| `POST /api/tasks/brief` `{id,text,mode}` | записать бриф (`mode`: `replace` или `append`) | `voicelist_set_brief` |
+
+Условия `find` и `show` складываются: `filter` (`focus`, `frontier`, `pause`, `today`, `tomorrow`,
+`week`, `overdue`, `search`, `all`), `query`, `taskIds`, `parentId`, `status`, `tag`, `dueFrom`,
+`dueTo`, `today`. Без `today` берётся дата по `TIME_ZONE` (по умолчанию Asia/Bangkok).
+
+`show` отвечает `{screens, count}`: сколько открытых страниц получили команду и сколько задач
+найдено. `screens: 0` — показать было некому. Свёрнутая вкладка и страница, где идёт ввод или
+перетаскивание, команду не берут.
+

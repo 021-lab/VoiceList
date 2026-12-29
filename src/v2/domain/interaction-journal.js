@@ -20,7 +20,7 @@ export const sourceOf = (entry) =>
  *  A button press and an MCP call are hidden: the person saw their result on the screen or
  *  made them from another program. What is shown is what happened without a hand on it —
  *  spoken to a voice model, typed to the agent, or raised by the schedule. */
-const HIDDEN_SOURCES = new Set(['ui', 'mcp', 'bench']);
+const HIDDEN_SOURCES = new Set(['ui', 'mcp', 'api', 'bench']);
 export const isPublicRoot = (entry) =>
   !entry.corrects && (entry.kind === 'text' || entry.kind === 'speech' || !HIDDEN_SOURCES.has(entry.command?.source || 'ui'));
 
