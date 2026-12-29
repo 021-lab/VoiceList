@@ -12,23 +12,24 @@
 | MCP дева | https://vlist-v02-dev.smileme.ai/mcp |
 | Репозиторий | https://github.com/021-lab/VoiceList |
 
-**Ветки.** Работа идёт в `claude/project-thread-7x6mn4`: решение владельца 2026-12-29 «Продолжаем работу в текущей ветке». На проде версия #58 из неё (`4dbee1f`). **Новую работу начинать от `claude/project-thread-7x6mn4` и продолжать в ней.** В `Claude/live-button` и `claude/before-givi` этих изменений и голосовых команд с #54 нет: выкат оттуда сотрёт их с прода. Владелец от влития в `Claude/live-button` отказался.
+**Ветки.** Работа идёт в `VoiceList-show-commands`: решение владельца 2026-12-29 «Продолжаем работу в текущей ветке». На проде версия #58 из неё (`4dbee1f`). **Новую работу начинать от `VoiceList-show-commands` и продолжать в ней.** В `Claude/live-button` и `claude/before-givi` этих изменений и голосовых команд с #54 нет: выкат оттуда сотрёт их с прода. Владелец от влития в `Claude/live-button` отказался.
 
 | Ветка | Что в ней | Где |
 |---|---|---|
-| `claude/project-thread-7x6mn4` | Рабочая: всё из веток ниже до #57 + показ задач, комментарии, бриф | прод |
+| `VoiceList-show-commands` | Рабочая: всё из веток ниже до #57 + показ задач, комментарии, бриф | прод |
 | `claude/project-thread-0k08ne`, `claude/project-thread-8lrpho` | «Покажи» и тред задачи; вошли в рабочую | — |
 | `claude/before-givi` | Версия прода на 2026-12-26; вошла в рабочую | — |
 | `Claude/live-button` | Отстаёт от прода, от неё не начинать | — |
 | `claude/tasks-gateway` | Гейтвей `/gw/v1`, дашборд `/dash/`, страницы агентов `/t/<id>`; был на проде #52, снят 2026-12-26 | — |
 
 Точки отката прода — `docs/CHECKPOINTS.md`.
+Подключение агентов по MCP — `docs/MCP-Connect.md`.
 
 Дев (`vlist-v02-dev`) сейчас на `claude/health-version`. Грок там подключён к тестовой рутине (эхо): адрес вебхука, ключ и токен переданы при выкате как `--var`, обычный `npm run deploy:cloudflare` их сбросит — переложить в секреты.
 
 ## Правила работы
 
-- Работать в `claude/project-thread-7x6mn4`, не от `main`: `main` отстаёт, его выкат роняет прод.
+- Работать в `VoiceList-show-commands`, не от `main`: `main` отстаёт, его выкат роняет прод.
 - В `Claude/live-button` вливать только по просьбе владельца.
 - Выкат: `npm run deploy:prod` (чистое дерево, юнит-тесты, сборка, выкат). Дев — только по прямой просьбе: `npm run deploy:cloudflare`.
 - Откат: `npm run rollback:prod -- --list`, затем `npm run rollback:prod -- <version-id>`. Подробно — `docs/Prod-Deploy.md`.
