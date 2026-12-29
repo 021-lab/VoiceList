@@ -12,12 +12,12 @@
 | MCP дева | https://vlist-v02-dev.smileme.ai/mcp |
 | Репозиторий | https://github.com/021-lab/VoiceList |
 
-**Ветки.** На проде версия «Before GIVI integration» из ветки `claude/before-givi`: коммит `2f20aa5` (список с перетаскиваемыми карточками, тред Грока на карточке, спецификация API `docs/API-Spec.md`) + голос на iPhone из `claude/card-voice-fix` + конфиг прода без R2. **Новую работу начинать от `claude/before-givi`.**
+**Ветки.** На проде версия «Before GIVI integration» из ветки `claude/before-givi`: коммит `2f20aa5` (список с перетаскиваемыми карточками, тред Грока на карточке, спецификация API `docs/API-Spec.md`) + голос на iPhone из `claude/card-voice-fix` + конфиг прода без R2. **`claude/before-givi` влита в `Claude/live-button` (2026-12-29): новую работу начинать от `Claude/live-button`.**
 
 | Ветка | Что в ней | Где |
 |---|---|---|
-| `claude/before-givi` | Версия прода | прод |
-| `Claude/live-button` | Основная, отстаёт: нет голоса iPhone, Грока и спецификации | — |
+| `claude/before-givi` | Версия прода; влита в `Claude/live-button` | прод |
+| `Claude/live-button` | Основная = версия прода | прод |
 | `claude/card-voice-fix` | Голос на iPhone; влита в `claude/before-givi` | — |
 | `claude/grok-delegation` | Делегирование Грок-боту и `docs/API-Spec.md`; влита в `claude/before-givi` до `2f20aa5` | — |
 | `claude/health-version` | Грок + заголовок `X-VoiceList-Service` у `/health` (тест другой сессии) | дев |
@@ -63,7 +63,6 @@
 ## Открытые вопросы
 
 - Голос на iPhone (#51) на живом устройстве владельцем ещё не подтверждён.
-- Влить `claude/before-givi` в `Claude/live-button` — ждёт решения владельца.
 - Гейтвей и `/dash/` (`claude/tasks-gateway`) — вернуть на прод или дорабатывать: ждёт решения владельца.
 - Кнопка «Открыть в Гроке» без `GROK_BOT_ID` открывает основного бота; id бота не задан.
 - Кнопка ↩ в шапке откатывает любое последнее действие одним касанием, а подсказка у неё «Отменить последнее перетаскивание». Так случайно удалилась задача про аккаунт в Telegram (запись e574). Предложено: показывать «Отменено · Вернуть» или спрашивать подтверждение — не выбрано.
