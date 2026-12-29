@@ -10,7 +10,9 @@ import { readBoundedJson } from './model.js';
 import { bearer, readBoundedText, sameToken, REPLY_LIMIT_BYTES } from './grok.js';
 import { servePagesHost, readPageBody, isPageId } from './grok-pages.js';
 import { safeError, fail } from '../../src/v2/domain/contracts.js';
+import { createGate } from './access.js';
 export { ListDocumentDO };
+const gate = createGate();
 const json = (data,status=200) => Response.json(data,{status,headers:{'Cache-Control':'no-store'}});
 /** Which object holds the document, and where it lives.
  *
@@ -34,11 +36,15 @@ async function readAudio(request, limit = 4_000_000) {
   return audio;
 }
 export default {
-  async fetch(request, env) {
-    const url = new URL(request.url);
+  async fetch(incoming, env) {
     // The pages domain is a worker of its own: one page by id, or 404. Nothing below runs there.
-    const page = await servePagesHost(request, env);
+    const page = await servePagesHost(incoming, env);
     if (page) return page;
+    // Everything else is behind the client's key; a key in the address is taken out of it here.
+    const access = await gate(incoming, env, async hash => (await documentStub(env)).checkAccess(hash));
+    if (access.response) return access.response;
+    const { request, client } = access;
+    const url = new URL(request.url);
     if (url.pathname === '/health') return new Response('ok\n',{headers:{'Cache-Control':'no-store'}});
     if (url.pathname === '/live-log') return new Response(LIVE_LOG_PAGE,{headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store'}});
     if (url.pathname === '/bench') return new Response(BENCH_PAGE,{headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store'}});
@@ -52,6 +58,22 @@ export default {
       if (!['/ws','/mcp','/reset'].includes(url.pathname) && !url.pathname.startsWith('/api/')) return missing();
       if (url.pathname === '/mcp' && !isMcpHostAllowed(request,env)) return missing();
       const stub = await documentStub(env);
+      // Keys are issued and revoked only with a key that is allowed to manage them.
+      if (url.pathname === '/api/keys' || url.pathname.startsWith('/api/keys/')) {
+        if (!client?.admin) return json({error:'Этим ключом нельзя управлять ключами'},403);
+        const id = url.pathname.slice('/api/keys/'.length);
+        let answer;
+        if (request.method === 'GET' && !id) answer = await stub.accessApi('list');
+        else if (request.method === 'POST' && !id) answer = await stub.accessApi('create', await readBoundedJson(request,2000));
+        else if (request.method === 'DELETE' && id) answer = await stub.accessApi('revoke', id);
+        else return missing();
+        if (!answer.ok) return json({error:answer.error}, answer.error.code==='NOT_FOUND'?404:answer.error.code==='CONFLICT'?409:400);
+        if (request.method === 'DELETE') gate.forget();
+        const result = answer.result;
+        // The links are shown once, with the key: the server keeps only its hash.
+        if (result.key) result.links = {page:`${url.origin}/k/${result.key}`, mcp:`${url.origin}/k/${result.key}/mcp`, api:`${url.origin}/k/${result.key}/api/`};
+        return json(result, request.method === 'POST' ? 201 : 200);
+      }
       if (url.pathname === '/api/transcribe' && request.method === 'POST') return json(await stub.transcribe(await readAudio(request),request.headers.get('Content-Type')||'',url.searchParams.get('target')||null));
       if (url.pathname === '/api/v2/input' && request.method === 'POST') return json(await stub.submit(await readBoundedJson(request,64000)),202);
       if (url.pathname === '/api/v2/document' && request.method === 'GET') return json(await stub.getDocument(Object.fromEntries(url.searchParams)));

@@ -1,10 +1,16 @@
 # Подключение агента к VoiceList по MCP
 
+У каждого клиента свой ключ. Без ключа прод не отвечает. Секретную ссылку выдаёт владелец;
+`<ключ>` ниже — ключ из неё. Ссылка равна паролю: не кладите её в репозиторий и чаты с посторонними.
+
 | | |
 |---|---|
-| Адрес | `https://vlist-v02-prod.smileme.ai/mcp` |
+| MCP | `https://vlist-v02-prod.smileme.ai/k/<ключ>/mcp` |
 | Транспорт | Streamable HTTP (JSON-RPC 2.0 через `POST`, ответ — JSON, без сессий; `GET` отвечает 405) |
-| Авторизация | нет. Любой, кто знает адрес, может читать и менять список: не публикуйте его |
+| API | `https://vlist-v02-prod.smileme.ai/k/<ключ>/api/…` (`docs/API-Spec.md`) |
+| Страница | `https://vlist-v02-prod.smileme.ai/k/<ключ>` — открыть один раз, браузер запомнит |
+
+Вместо ключа в адресе можно слать заголовок `Authorization: Bearer <ключ>` на обычный адрес.
 
 Это боевой список: всё, что агент меняет, владелец видит сразу.
 
@@ -13,21 +19,21 @@
 **Claude Code**
 
 ```bash
-claude mcp add --transport http voicelist https://vlist-v02-prod.smileme.ai/mcp
+claude mcp add --transport http voicelist https://vlist-v02-prod.smileme.ai/k/<ключ>/mcp
 claude mcp list
 ```
 
 Либо файл `.mcp.json` в корне проекта:
 
 ```json
-{ "mcpServers": { "voicelist": { "type": "http", "url": "https://vlist-v02-prod.smileme.ai/mcp" } } }
+{ "mcpServers": { "voicelist": { "type": "http", "url": "https://vlist-v02-prod.smileme.ai/k/<ключ>/mcp" } } }
 ```
 
 **Codex CLI** — `~/.codex/config.toml`:
 
 ```toml
 [mcp_servers.voicelist]
-url = "https://vlist-v02-prod.smileme.ai/mcp"
+url = "https://vlist-v02-prod.smileme.ai/k/<ключ>/mcp"
 ```
 
 **claude.ai и приложения Claude** — в настройках раздел Connectors (или Customize → Connectors),
@@ -40,7 +46,7 @@ url = "https://vlist-v02-prod.smileme.ai/mcp"
 ## Проверить
 
 ```bash
-curl -s -X POST https://vlist-v02-prod.smileme.ai/mcp \
+curl -s -X POST https://vlist-v02-prod.smileme.ai/k/<ключ>/mcp \
   -H 'content-type: application/json' -H 'accept: application/json' \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 ```
@@ -79,3 +85,23 @@ curl -s -X POST https://vlist-v02-prod.smileme.ai/mcp \
 - `show_*` переключает экран человека — только по его просьбе. Ответ `screens: 0` означает, что
   открытой страницы нет и никто ничего не увидел.
 - `undo` отменяет последнее действие всего списка, в том числе сделанное человеком.
+
+## Ключи: выдать и отозвать
+
+Нужен ключ с правом управления (`admin`), им владеет владелец списка.
+
+```bash
+B=https://vlist-v02-prod.smileme.ai/k/<ключ-владельца>/api/keys
+curl -s $B                                   # список: id, имя, когда заходил, когда отозван
+curl -s -X POST $B -H 'content-type: application/json' -d '{"name":"Codex"}'   # новый ключ и ссылки, показываются один раз
+curl -s -X DELETE $B/<id>                    # отозвать
+```
+
+`{"admin":true}` даёт новому ключу право управления. Сервер хранит только хеши ключей. Отзыв
+действует в пределах 30 секунд, открытые страницы переподключаются сразу. Последний управляющий
+ключ отозвать нельзя. Если он потерян: записать в секрет `ACCESS_SEED_HASH` SHA-256 нового ключа
+(`npx wrangler secret put ACCESS_SEED_HASH --config wrangler.prod.jsonc`).
+
+Без ключа открыты только `/health` и адреса Грока `/api/grok/reply`, `/api/grok/thread`,
+`/api/grok/pages` (у них свой токен). Проверка включается переменной `ACCESS_KEYS=required`
+(есть только в конфиге прода).

@@ -2,6 +2,7 @@ import { Agent } from 'agents';
 import { showContext, todayIn } from '../../src/v2/domain/show-tasks.js';
 import { readBrief } from '../../src/v2/domain/task-brief.js';
 import { TaskActions } from './task-actions.js';
+import { AccessKeys, ACCESS_KEYS_STORAGE } from './access.js';
 import { DocumentRuntime } from '../../src/v2/domain/document-runtime.js';
 import { formatHistory } from '../../src/v2/domain/history.js';
 import { safeError, fail } from '../../src/v2/domain/contracts.js';
@@ -28,7 +29,7 @@ const GEMINI_KEY = 'voicelist.gemini-api-key.v1';
 const LIVE_SETTINGS_KEYS = [
   API_KEY, GEMINI_KEY, 'voicelist.openai-setup-used.v1',
   VOICE_PROMPT_KEY, BACKEND_PROMPT_KEY, BACKEND_MODEL_KEY, REASONING_KEY,
-  GEMINI_PROMPT_KEY, GEMINI_MODEL_KEY, CORRECTION_MODEL_KEY, PROMPT_HISTORY_KEY
+  GEMINI_PROMPT_KEY, GEMINI_MODEL_KEY, CORRECTION_MODEL_KEY, PROMPT_HISTORY_KEY, ACCESS_KEYS_STORAGE
 ];
 
 export class ListDocumentDO extends Agent {
@@ -55,6 +56,16 @@ export class ListDocumentDO extends Agent {
     this.initializeRuntime(this.runtimeStorage.load());
     // Durable wake-up recovers the append/enqueue gap or an exhausted SDK queue retry.
     await this.scheduleEvery(60, 'recoverPending');
+  }
+  get accessKeys() { return new AccessKeys(this.ctx.storage, {seedHash: this.env.ACCESS_SEED_HASH || ''}); }
+  checkAccess(hash) { return this.accessKeys.check(hash); }
+  async accessApi(name, argument) {
+    try {
+      const result = await this.accessKeys[name](argument);
+      // Pages left open with a revoked key are dropped; the others reconnect by themselves.
+      if (name === 'revoke') for (const connection of this.getConnections()) { try { connection.close(1012, 'access changed'); } catch {} }
+      return {ok:true, result};
+    } catch (error) { return {ok:false, error:safeError(error)}; }
   }
   initializeRuntime(initialState) {
     const resolveModel = this.env.V02_TEST_MODEL === 'local-parser' ? undefined : async context => resolveOpenAI({

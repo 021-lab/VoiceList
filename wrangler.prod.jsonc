@@ -20,5 +20,7 @@
   "durable_objects": { "bindings": [{ "name": "LIST_DOCUMENT", "class_name": "ListDocumentDO" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ListDocumentDO"] }],
   "observability": { "enabled": true },
-  "vars": { "AGENT_MODEL": "gemini-3.8-flash", "MCP_ALLOWED_HOSTS": "vlist-v02-prod.smileme.ai", "GROK_BOT_ID": "" }
+  // Every client needs a key (docs/MCP-Connect.md). The hash of the first one is the secret
+  // ACCESS_SEED_HASH; without it nobody gets in.
+  "vars": { "AGENT_MODEL": "gemini-3.8-flash", "MCP_ALLOWED_HOSTS": "vlist-v02-prod.smileme.ai", "GROK_BOT_ID": "", "ACCESS_KEYS": "required" }
 }

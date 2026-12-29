@@ -8,7 +8,7 @@
 |---|---|
 | Прод | https://vlist-v02-prod.smileme.ai — воркер `vlist-v02-prod`, конфиг `wrangler.prod.jsonc` |
 | Дев | https://vlist-v02-dev.smileme.ai — воркер `vlist-v02-dev`, конфиг `wrangler.dev.jsonc` |
-| MCP прода | https://vlist-v02-prod.smileme.ai/mcp (Streamable HTTP, JSON-RPC, без авторизации) |
+| MCP прода | https://vlist-v02-prod.smileme.ai/mcp (Streamable HTTP, JSON-RPC; нужен ключ — `docs/MCP-Connect.md`) |
 | MCP дева | https://vlist-v02-dev.smileme.ai/mcp |
 | Репозиторий | https://github.com/021-lab/VoiceList |
 
@@ -37,9 +37,9 @@
 
 ## MCP: инструменты
 
-`voicelist_get_task_tree`, `voicelist_get_task_subgraph`, `voicelist_add_root_task`, `voicelist_add_child_task`, `voicelist_add_task_note`, `voicelist_set_status`, `voicelist_rename_task`, `voicelist_move_task`, `voicelist_delete_task` (архив, не удаление), `voicelist_undo`, `voicelist_find_tasks`, `voicelist_show_tasks`, `voicelist_add_comment`, `voicelist_get_brief`, `voicelist_set_brief`, `voicelist_show_brief` (показ, комментарии, бриф — `docs/API-Spec.md`). Код — `worker/v2/mcp.js`. Доступ ограничен только списком хостов `MCP_ALLOWED_HOSTS`. Голос и текстовый агент MCP не используют: вызывают инструменты на сервере напрямую (через MCP ~6 с на ответ, решение от 2026-10-22).
+`voicelist_get_task_tree`, `voicelist_get_task_subgraph`, `voicelist_add_root_task`, `voicelist_add_child_task`, `voicelist_add_task_note`, `voicelist_set_status`, `voicelist_rename_task`, `voicelist_move_task`, `voicelist_delete_task` (архив, не удаление), `voicelist_undo`, `voicelist_find_tasks`, `voicelist_show_tasks`, `voicelist_add_comment`, `voicelist_get_brief`, `voicelist_set_brief`, `voicelist_show_brief` (показ, комментарии, бриф — `docs/API-Spec.md`). Код — `worker/v2/mcp.js`. Доступ на проде — по ключу клиента (`docs/MCP-Connect.md`) и списку хостов `MCP_ALLOWED_HOSTS`. Голос и текстовый агент MCP не используют: вызывают инструменты на сервере напрямую (через MCP ~6 с на ответ, решение от 2026-10-22).
 
-Проверка: `curl -X POST https://vlist-v02-prod.smileme.ai/mcp -H 'content-type: application/json' -H 'accept: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'`
+Проверка: `curl -X POST https://vlist-v02-prod.smileme.ai/k/<ключ>/mcp -H 'content-type: application/json' -H 'accept: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'`
 
 ## Служебные адреса для диагностики
 
@@ -69,4 +69,4 @@
 - Кнопка «Открыть в Гроке» без `GROK_BOT_ID` открывает основного бота; id бота не задан.
 - Кнопка ↩ в шапке откатывает любое последнее действие одним касанием, а подсказка у неё «Отменить последнее перетаскивание». Так случайно удалилась задача про аккаунт в Telegram (запись e574). Предложено: показывать «Отменено · Вернуть» или спрашивать подтверждение — не выбрано.
 - Текстовый путь пишет названия почти дословно («научить игрок бота…»), «Верни…» понимается как переименование.
-- MCP и сайт без авторизации.
+- Дев открыт без ключей; прод — по ключам.

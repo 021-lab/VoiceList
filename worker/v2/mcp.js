@@ -5,7 +5,7 @@ const MCP_SUPPORTED_PROTOCOLS = new Set(['2026-07-28', '2025-11-25', '2025-06-18
 const TASK_STATUSES = ['Open', 'Focus', 'Pause', 'Done', 'Archive', 'Info'];
 const MCP_CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'content-type, accept, mcp-protocol-version',
+  'Access-Control-Allow-Headers': 'content-type, accept, authorization, mcp-protocol-version',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
   'Access-Control-Max-Age': '86400'
 };
