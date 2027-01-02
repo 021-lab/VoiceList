@@ -1,6 +1,6 @@
 import { BrowserASR } from '../../asr-browser.js';
 import { ServerASR, browserRecognitionBreaks } from '../../asr-server.js';
-import { ShellASR } from '../../asr-shell.js';
+import { LocalASR } from '../../asr-local.js';
 import { MockASR } from '../../asr-mock.js';
 import { deadlineDaysLabel, deadlineFromToday } from '../../task-deadline.js';
 import { GestureController } from './gesture-controller.js';
@@ -70,11 +70,11 @@ export class Client {
     this.socketRetryTimer = null;
     // Recognition keeps listening this long after release, so the last words are not cut off.
     this.voiceTailMs = voiceTailMs;
-    // Inside SmileMe Shell the phone recognises speech itself and the text shows while holding.
-    // Elsewhere Safari and every browser on iPhone hear only the first phrase with the built-in recognizer,
-    // so there the held phrase is recorded and recognised on the server.
+    // Safari and every browser on iPhone hear only the first phrase with the built-in recognizer.
+    // There the page recognises speech itself (entry.js sets localEngine), so the text shows while
+    // holding; until the model has loaded the held phrase is recorded and recognised on the server.
     this.asrFactory = asrFactory || ((target) => this.win.__voiceTest ? new MockASR(this.win.__voiceTest)
-      : ShellASR.supported(this.win) ? new ShellASR({ shell: this.win.shell })
+      : browserRecognitionBreaks(this.win.navigator?.userAgent) && this.localEngine?.ready ? new LocalASR({ engine: this.localEngine })
       : browserRecognitionBreaks(this.win.navigator?.userAgent) && ServerASR.supported(this.win) ? new ServerASR({ target: target?.taskId || null, fetchImpl: this.fetch })
       : new BrowserASR());
     this.clientKey = this.readStorage('voicelist.v02.client') || this.win.crypto.randomUUID();
@@ -847,8 +847,6 @@ export class Client {
     root.addEventListener('touchmove', (event) => {
       if (['recording', 'editing', 'dragging', 'swiping', 'cancelled'].includes(this.gesture.state)) event.preventDefault();
     }, { passive: false });
-    // SmileMe Shell sends a held element to its server as a «capture»; a hold here means voice.
-    this.win.shell?.on?.('capture', (event) => { if (this.gesture.state !== 'idle') event.preventDefault(); });
     root.addEventListener('pointerdown', (event) => {
       // A new deliberate press must not be swallowed by the preceding gesture's click guard.
       this.suppressClickUntil = 0;

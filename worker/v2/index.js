@@ -46,6 +46,13 @@ export default {
     const { request, client } = access;
     const url = new URL(request.url);
     if (url.pathname === '/health') return new Response('ok\n',{headers:{'Cache-Control':'no-store'}});
+    // The on-device recognizer (public/asr, scripts/prepare-asr.mjs): behind the key like the rest.
+    if (url.pathname.startsWith('/asr/') && request.method === 'GET' && env.ASSETS) {
+      const found = await env.ASSETS.fetch(request);
+      const headers = new Headers(found.headers);
+      headers.set('Cache-Control', url.pathname.endsWith('.js') || !found.ok ? 'no-cache' : 'private, max-age=31536000, immutable');
+      return new Response(found.body, { status: found.status, headers });
+    }
     if (url.pathname === '/live-log') return new Response(LIVE_LOG_PAGE,{headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store'}});
     if (url.pathname === '/bench') return new Response(BENCH_PAGE,{headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store'}});
     if (['/','/index.html','/list-manager.html'].includes(url.pathname)) return new Response(LIST_MANAGER_HTML,{headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store'}});

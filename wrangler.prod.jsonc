@@ -17,6 +17,8 @@
   // No R2 on production (owner, 2026-12-22: «Без r2 сделайте»): Grok's published pages stay off
   // here, their routes answer 503/404; the dev worker keeps them.
   "routes": [{ "pattern": "vlist-v02-prod.smileme.ai", "custom_domain": true }],
+  // Files of the on-device recognizer. The worker answers first, so the access key applies.
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true },
   "durable_objects": { "bindings": [{ "name": "LIST_DOCUMENT", "class_name": "ListDocumentDO" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ListDocumentDO"] }],
   "observability": { "enabled": true },

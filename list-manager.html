@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-<meta name="preview-build-hash" content="v02-e396976c13784ec3">
+<meta name="preview-build-hash" content="v02-a280464d4f22f796">
 <title>Список</title>
 <style>
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
@@ -1104,7 +1104,7 @@ header h1 { flex: 1; font-size: 20px; font-weight: 700; color: #1a1a2e; }
 </div>
 
 <script>
-window.__LIST_MANAGER_BUILD_HASH__ = "v02-e396976c13784ec3";
+window.__LIST_MANAGER_BUILD_HASH__ = "v02-a280464d4f22f796";
 </script>
 <script>
 (() => {
@@ -1318,106 +1318,225 @@ window.__LIST_MANAGER_BUILD_HASH__ = "v02-e396976c13784ec3";
     }
   };
 
-  // src/asr-shell.js
-  var owner = null;
-  var startedByUs = false;
-  var queue = Promise.resolve();
-  var enqueue = (task) => queue = queue.then(task, task);
-  var errorCode = (error) => error?.code === "denied_by_user" ? "denied" : "microphone";
-  var ShellASR = class {
-    static supported(win = globalThis) {
-      const shell = win.shell;
-      return Boolean(shell?.contract >= 1 && shell.listener && shell.has?.("listener"));
+  // src/asr-local/resample.js
+  function createResampler(from, to) {
+    const step = from / to;
+    const cutoff = Math.min(1, to / from) * 0.92;
+    const half = Math.ceil(12 / cutoff);
+    let buffer = new Float32Array(half);
+    let at = half;
+    return (chunk) => {
+      const joined = new Float32Array(buffer.length + chunk.length);
+      joined.set(buffer);
+      joined.set(chunk, buffer.length);
+      const out = [];
+      while (at + half < joined.length) {
+        let sum = 0, weight = 0;
+        for (let i = Math.ceil(at - half); i <= at + half; i++) {
+          const x = i - at;
+          const w = (x ? Math.sin(Math.PI * cutoff * x) / (Math.PI * cutoff * x) : 1) * (0.5 + 0.5 * Math.cos(Math.PI * x / half));
+          sum += joined[i] * w;
+          weight += w;
+        }
+        out.push(sum / weight);
+        at += step;
+      }
+      const drop = Math.max(0, Math.floor(at - half));
+      buffer = joined.slice(drop);
+      at -= drop;
+      return Float32Array.from(out);
+    };
+  }
+
+  // src/asr-local.js
+  var BASE = "/asr/v1/";
+  var FINAL_TIMEOUT_MS = 4e3;
+  var TAP = `registerProcessor('voicelist-tap', class extends AudioWorkletProcessor {
+  constructor() { super(); this.buffer = new Float32Array(2048); this.filled = 0; }
+  process(inputs) {
+    const channel = inputs[0][0];
+    if (channel) for (let i = 0; i < channel.length; i++) {
+      this.buffer[this.filled++] = channel[i];
+      if (this.filled === this.buffer.length) { this.port.postMessage(this.buffer.slice()); this.filled = 0; }
     }
-    constructor({ shell = globalThis.shell } = {}) {
-      this.shell = shell;
-      this.phrases = [];
-      this.current = "";
-      this.unsubscribe = [];
+    return true;
+  }
+});`;
+  var Microphone = class {
+    constructor(win) {
+      this.win = win;
+      this.listeners = /* @__PURE__ */ new Set();
     }
-    /** On touch nothing is opened: a tap or a scroll must not switch the phone listener on. */
+    get running() {
+      return this.context?.state === "running";
+    }
+    /** Safari lets audio start only from a finished touch, so this is called on those. */
+    unlock() {
+      const Context = this.win.AudioContext || this.win.webkitAudioContext;
+      if (!Context) return;
+      this.context ||= new Context();
+      if (this.context.state !== "running") void this.context.resume().catch(() => {
+      });
+      this.module ||= this.context.audioWorklet?.addModule(URL.createObjectURL(new Blob([TAP], { type: "text/javascript" }))).then(() => true, () => {
+        this.module = null;
+        return false;
+      });
+    }
+    async listen(listener) {
+      const stream = await openMicrophone(this.win.navigator.mediaDevices);
+      if (!await this.module) throw new Error("no audio worklet");
+      if (this.stream !== stream) {
+        this.source?.disconnect();
+        this.node?.disconnect();
+        this.stream = stream;
+        this.source = this.context.createMediaStreamSource(stream);
+        this.node = new this.win.AudioWorkletNode(this.context, "voicelist-tap");
+        const resample = createResampler(this.context.sampleRate, 16e3);
+        this.node.port.onmessage = ({ data }) => {
+          const samples = resample(data);
+          for (const each of this.listeners) each(samples);
+        };
+        const mute = this.context.createGain();
+        mute.gain.value = 0;
+        this.source.connect(this.node).connect(mute).connect(this.context.destination);
+      }
+      this.listeners.add(listener);
+      return () => {
+        this.listeners.delete(listener);
+        keepMicrophone();
+      };
+    }
+  };
+  var LocalEngine = class {
+    constructor({ createWorker, microphone }) {
+      Object.assign(this, { createWorker, microphone });
+      this.state = "idle";
+      this.sessions = /* @__PURE__ */ new Map();
+      this.nextId = 0;
+    }
+    /** Worth using for the next hold: the model is loaded and the browser lets audio run. */
+    get ready() {
+      return this.state === "ready" && this.microphone.running;
+    }
+    load(files, { onReady, onFailed } = {}) {
+      if (this.state !== "idle") return;
+      this.state = "loading";
+      const fail = () => {
+        if (this.state === "failed") return;
+        this.state = "failed";
+        for (const session of this.sessions.values()) session.failed();
+        onFailed?.();
+      };
+      try {
+        this.worker = this.createWorker(BASE + "worker.js");
+      } catch {
+        fail();
+        return;
+      }
+      this.worker.onerror = fail;
+      this.worker.onmessage = ({ data }) => {
+        if (data.type === "ready") {
+          this.state = "ready";
+          onReady?.(data);
+          return;
+        }
+        if (data.type === "failed") {
+          fail();
+          return;
+        }
+        const session = this.sessions.get(data.id);
+        if (data.type === "partial") session?.partial(data.text);
+        if (data.type === "final") session?.final(data.text);
+      };
+      this.worker.postMessage({ type: "load", base: BASE, files });
+    }
+    post(message, transfer) {
+      this.worker.postMessage(message, transfer);
+    }
+  };
+  var LocalASR = class {
+    constructor({ engine }) {
+      this.engine = engine;
+      this.text = "";
+    }
     start(handlers) {
+      const { engine } = this;
       this.handlers = handlers;
+      this.id = ++engine.nextId;
+      engine.sessions.set(this.id, this);
+      engine.post({ type: "start", id: this.id });
+      this.opening = engine.microphone.listen((samples) => {
+        if (this.done) return;
+        if (!this.heard) {
+          this.heard = true;
+          handlers.onReady?.();
+        }
+        const copy = samples.slice();
+        engine.post({ type: "audio", id: this.id, samples: copy }, [copy.buffer]);
+      }).catch((error) => {
+        this.error = error?.name === "NotAllowedError" ? "denied" : "microphone";
+        handlers.onError(this.error);
+        return null;
+      });
       return true;
     }
-    /** The hold is confirmed. */
-    speak() {
-      if (this.listening || this.done) return;
-      const previous = owner;
-      owner = this;
-      previous?.detach();
-      this.listening = enqueue(async () => {
-        if (previous && startedByUs) {
-          startedByUs = false;
-          await this.shell.listener.stop();
-        }
-        const state = await this.shell.listener.state();
-        if (owner !== this) return;
-        this.subscribe();
-        if (!state?.on) {
-          await this.shell.listener.start();
-          startedByUs = true;
-        }
-        if (!this.done) this.handlers.onReady?.();
-      }).catch((error) => {
-        this.failed = true;
-        this.handlers.onError(errorCode(error));
-      });
+    partial(text) {
+      this.text = text;
+      if (!this.cancelled && text) this.handlers.onInterim(text);
     }
-    subscribe() {
-      const on = (type, handler) => this.unsubscribe.push(this.shell.on(type, handler));
-      on("listener.partial", (event) => {
-        this.current = String(event?.data?.text || "").trim();
-        this.publish();
-      });
-      on("listener.utterance", (event) => {
-        const text = String(event?.data?.text || "").trim();
-        if (text) this.phrases.push(text);
-        this.current = "";
-        this.publish();
-      });
-      on("listener.state", (event) => {
-        if (event?.data?.on === false && event.data.reason !== "context_changed") this.handlers.onError("aborted");
-      });
+    final(text) {
+      this.text = text;
+      this.settle?.();
     }
-    get text() {
-      return [...this.phrases, this.current].filter(Boolean).join(" ");
+    failed() {
+      this.error = "aborted";
+      this.handlers.onError("aborted");
+      this.settle?.();
     }
-    publish() {
-      if (this.text) this.handlers.onInterim(this.text);
-    }
-    detach() {
-      for (const off of this.unsubscribe.splice(0)) off?.();
-    }
-    /** Release: switches the listener off (if this hold switched it on) and hands over the text. */
-    async stop() {
-      if (this.done) return;
-      this.done = true;
-      if (!this.listening) return;
-      await this.listening;
-      this.detach();
-      await enqueue(async () => {
-        if (owner !== this) return;
-        owner = null;
-        if (startedByUs) {
-          startedByUs = false;
-          await this.shell.listener.stop();
-        }
-      }).catch(() => {
-      });
-      if (this.cancelled) return;
-      if (this.text) this.handlers.onFinal(this.text);
-      else if (!this.failed) this.handlers.onError("silence");
-    }
-    /** Cancelled holds (scroll up into drag, pulling far down) send nothing. */
+    /** Cancelled holds (a tap, a scroll, a swipe) send nothing. */
     abort() {
       this.cancelled = true;
       return this.stop();
+    }
+    async stop() {
+      if (this.stopping) return this.stopping;
+      return this.stopping = this.close();
+    }
+    async close() {
+      const release = await this.opening;
+      release?.();
+      this.done = true;
+      const { engine } = this;
+      if (this.cancelled || this.error === "aborted") engine.post({ type: "drop", id: this.id });
+      else {
+        await new Promise((resolve) => {
+          const timer = setTimeout(resolve, FINAL_TIMEOUT_MS);
+          this.settle = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+          engine.post({ type: "finish", id: this.id });
+        });
+      }
+      engine.sessions.delete(this.id);
+      if (this.cancelled) return;
+      if (this.text) this.handlers.onFinal(this.text);
+      else if (!this.error) this.handlers.onError("silence");
     }
     hasInterim() {
       return true;
     }
   };
+  var supported = (win) => Boolean(win.Worker && win.WebAssembly && (win.AudioContext || win.webkitAudioContext) && win.AudioWorkletNode && win.navigator?.mediaDevices?.getUserMedia);
+  function createLocalEngine(win, files, callbacks) {
+    if (!supported(win) || !files) return null;
+    const microphone = new Microphone(win);
+    const unlock = () => microphone.unlock();
+    for (const type of ["touchend", "click"]) win.document.addEventListener(type, unlock, { capture: true, passive: true });
+    const engine = new LocalEngine({ createWorker: (url) => new win.Worker(url, { type: "module" }), microphone });
+    engine.load(files, callbacks);
+    return engine;
+  }
 
   // src/asr-mock.js
   var MockASR = class {
@@ -1876,7 +1995,7 @@ button:focus-visible,a:focus-visible{outline:3px solid #007aff;outline-offset:3p
       this.socketAttempts = 0;
       this.socketRetryTimer = null;
       this.voiceTailMs = voiceTailMs;
-      this.asrFactory = asrFactory || ((target) => this.win.__voiceTest ? new MockASR(this.win.__voiceTest) : ShellASR.supported(this.win) ? new ShellASR({ shell: this.win.shell }) : browserRecognitionBreaks(this.win.navigator?.userAgent) && ServerASR.supported(this.win) ? new ServerASR({ target: target?.taskId || null, fetchImpl: this.fetch }) : new BrowserASR());
+      this.asrFactory = asrFactory || ((target) => this.win.__voiceTest ? new MockASR(this.win.__voiceTest) : browserRecognitionBreaks(this.win.navigator?.userAgent) && this.localEngine?.ready ? new LocalASR({ engine: this.localEngine }) : browserRecognitionBreaks(this.win.navigator?.userAgent) && ServerASR.supported(this.win) ? new ServerASR({ target: target?.taskId || null, fetchImpl: this.fetch }) : new BrowserASR());
       this.clientKey = this.readStorage("voicelist.v02.client") || this.win.crypto.randomUUID();
       this.writeStorage("voicelist.v02.client", this.clientKey);
       this.seq = Number(this.readStorage("voicelist.v02.seq") || 0);
@@ -2879,9 +2998,6 @@ button:focus-visible,a:focus-visible{outline:3px solid #007aff;outline-offset:3p
       root.addEventListener("touchmove", (event) => {
         if (["recording", "editing", "dragging", "swiping", "cancelled"].includes(this.gesture.state)) event.preventDefault();
       }, { passive: false });
-      this.win.shell?.on?.("capture", (event) => {
-        if (this.gesture.state !== "idle") event.preventDefault();
-      });
       root.addEventListener("pointerdown", (event) => {
         this.suppressClickUntil = 0;
         if (event.button !== 0 || event.target.closest("input,textarea,select")) return;
@@ -4259,12 +4375,23 @@ class AudioProcessingWorklet extends AudioWorkletProcessor {
     } };
   }
 
+  // scripts/lib/asr-model.mjs
+  var FILES = { wasm: "ort-1.31.1.wasm", encoder: "encoder.int8.onnx", decoder: "decoder.onnx", joiner: "joiner.int8.onnx", tokens: "tokens.txt" };
+
   // src/v2/client/entry.js
   async function bootstrap() {
     const client = new Client({ view: "frontier" });
     window.__voiceListClient = client;
-    document.documentElement.dataset.previewBuildHash = false ? "v02-dev" : "v02-e396976c13784ec3";
+    document.documentElement.dataset.previewBuildHash = false ? "v02-dev" : "v02-a280464d4f22f796";
     await client.connect();
+    if (browserRecognitionBreaks(navigator.userAgent)) {
+      client.localEngine = createLocalEngine(window, FILES, {
+        onReady: ({ downloaded }) => {
+          if (downloaded) client.showToast("\u0420\u0430\u0441\u043F\u043E\u0437\u043D\u0430\u0432\u0430\u043D\u0438\u0435 \u043D\u0430 \u0442\u0435\u043B\u0435\u0444\u043E\u043D\u0435 \u0433\u043E\u0442\u043E\u0432\u043E");
+        },
+        onFailed: () => client.showToast("\u0420\u0430\u0441\u043F\u043E\u0437\u043D\u0430\u0432\u0430\u043D\u0438\u0435 \u043D\u0430 \u0442\u0435\u043B\u0435\u0444\u043E\u043D\u0435 \u043D\u0435 \u0437\u0430\u043F\u0443\u0441\u0442\u0438\u043B\u043E\u0441\u044C, \u0440\u0430\u0441\u043F\u043E\u0437\u043D\u0430\u0451\u0442 \u0441\u0435\u0440\u0432\u0435\u0440")
+      });
+    }
     const $ = (id) => document.getElementById(id);
     const live = createLiveVoice({
       voiceButton: $("realtime-voice-btn"),

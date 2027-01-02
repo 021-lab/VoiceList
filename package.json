@@ -10,7 +10,7 @@
     "test:e2e": "playwright test",
     "prepare-preview": "node scripts/prepare-preview.mjs",
     "build:cloudflare": "npm run prepare-preview && node scripts/prepare-cloudflare-assets.mjs",
-    "build:v2": "VOICELIST_V02=1 node scripts/prepare-preview.mjs && node scripts/prepare-cloudflare-assets.mjs",
+    "build:v2": "VOICELIST_V02=1 node scripts/prepare-preview.mjs && node scripts/prepare-cloudflare-assets.mjs && node scripts/prepare-asr.mjs",
     "dev:v2": "wrangler dev --config wrangler.dev.jsonc --port 4511",
     "dev:v2:test": "wrangler dev --config wrangler.dev.jsonc --port 4511 --var V02_TEST_MODEL:local-parser",
     "deploy:cloudflare": "npm run build:v2 && wrangler deploy --config wrangler.dev.jsonc",
@@ -31,6 +31,7 @@
   },
   "dependencies": {
     "agents": "0.23.0",
+    "onnxruntime-web": "1.31.1",
     "zod": "^4.4.3"
   }
 }

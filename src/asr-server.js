@@ -105,4 +105,4 @@ class ServerASR {
   hasInterim() { return false; }
 }
 
-export { ServerASR, browserRecognitionBreaks, releaseMicrophone };
+export { ServerASR, browserRecognitionBreaks, releaseMicrophone, openMicrophone, keepMicrophone };

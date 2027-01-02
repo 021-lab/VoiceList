@@ -9,6 +9,8 @@
   // The second domain serves only the pages Grok publishes (GET /p/<id>); see docs/Grok-Delegation.md.
   "routes": [{ "pattern": "vlist-v02-dev.smileme.ai", "custom_domain": true }, { "pattern": "vlist-pages-dev.smileme.ai", "custom_domain": true }],
   "r2_buckets": [{ "binding": "GROK_PAGES", "bucket_name": "vlist-grok-pages-dev" }],
+  // Files of the on-device recognizer. The worker answers first, so the access key applies.
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true },
   "durable_objects": { "bindings": [{ "name": "LIST_DOCUMENT", "class_name": "ListDocumentDO" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ListDocumentDO"] }],
   "observability": { "enabled": true },

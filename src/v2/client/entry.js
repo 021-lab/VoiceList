@@ -1,6 +1,9 @@
 import { Client } from './client.js';
 import { createLiveVoice } from './live-voice.js';
 import { createGeminiVoice } from './gemini-voice.js';
+import { createLocalEngine } from '../../asr-local.js';
+import { browserRecognitionBreaks } from '../../asr-server.js';
+import { FILES } from '../../../scripts/lib/asr-model.mjs';
 
 async function bootstrap() {
   // The page opens on the frontier: what to do next, not the whole tree.
@@ -8,6 +11,12 @@ async function bootstrap() {
   window.__voiceListClient = client;
   document.documentElement.dataset.previewBuildHash = typeof __PREVIEW_BUILD_HASH__ === 'undefined' ? 'v02-dev' : __PREVIEW_BUILD_HASH__;
   await client.connect();
+  if (browserRecognitionBreaks(navigator.userAgent)) {
+    client.localEngine = createLocalEngine(window, FILES, {
+      onReady: ({ downloaded }) => { if (downloaded) client.showToast('Распознавание на телефоне готово'); },
+      onFailed: () => client.showToast('Распознавание на телефоне не запустилось, распознаёт сервер')
+    });
+  }
   const $ = (id) => document.getElementById(id);
 
   // Voice is thin here on purpose: the browser only carries audio, while the session's
