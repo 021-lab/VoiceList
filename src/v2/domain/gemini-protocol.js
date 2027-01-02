@@ -5,6 +5,8 @@
  *  how a server-side validation library once ended up inlined into the HTML. */
 
 export const GEMINI_MODEL = 'gemini-3.8-live';
+/** How a held card's transcript is marked, known to the page and to the instructions. */
+export const HOLD_MARK = 'Удержана задача';
 export const GEMINI_VOICE = 'Zephyr';
 export const GEMINI_LANGUAGE = 'ru-RU';
 

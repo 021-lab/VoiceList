@@ -45,6 +45,7 @@ async function bootstrap() {
     onShow: (screen) => client.show(screen)
   });
   window.__geminiVoice = gemini;
+  client.holdAgent = gemini;
   client.realtime = live;
   window.__liveVoice = live;
   $('settings-btn')?.addEventListener('click', () => { live.settings.load(); });

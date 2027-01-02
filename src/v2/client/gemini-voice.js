@@ -14,7 +14,7 @@ import { base64ToArrayBuffer } from './vendor/live-api-web-console/audio-context
 import { deadlineFromToday } from '../../task-deadline.js';
 import {
   GEMINI_WS_URL, GEMINI_INPUT_SAMPLE_RATE, GEMINI_OUTPUT_SAMPLE_RATE,
-  buildClientSetup, buildToolResponse, stripAudio
+  buildClientSetup, buildToolResponse, stripAudio, HOLD_MARK
 } from '../domain/gemini-protocol.js';
 
 /** Frames are mirrored to the log in batches: one request per frame would outnumber the
@@ -146,10 +146,22 @@ export function modelSpeaking(streamer, turn = {}, now = Date.now()) {
   return Boolean(turn.active) && now - (turn.lastAudioAt || 0) < TURN_GAP_MS;
 }
 
+/** How long a held card waits for Gemini, and how long a session that asked something stays
+ *  open for the answer. */
+const HELD_TIMEOUT_MS = 15_000;
+const HELD_OPEN_MS = 60_000;
+
+/** What the model says when it means to say nothing («<no speech>{pause}»). */
+const spokenText = (text) => String(text || '').replace(/<[^>]*>|\{[^}]*\}/g, '').replace(/\s+/g, ' ').trim();
+
 export function createGeminiVoice({
   button, status, fetchImpl = (...args) => fetch(...args), WebSocketCtor = WebSocket, onTranscript = () => {}, onShow = () => {}
 } = {}) {
   let session = null;
+  /** The session of held cards: the same token, prompt and tools, fed text, with no microphone
+   *  and no sound. Not used while a conversation is on — the text goes into that one. */
+  let quiet = null;
+  let heldQueue = Promise.resolve();
 
   const setStatus = (text, state = '') => {
     if (!status) return;
@@ -191,9 +203,12 @@ export function createGeminiVoice({
     if (frame.setupComplete) {
       current.ready = true;
       clearTimeout(current.watchdog);
-      setStatus('Слушаю', 'active');
+      if (current.quiet) current.opened?.();
+      else setStatus('Слушаю', 'active');
       return;
     }
+    const held = current.held;
+    if (held) held.said += frame.serverContent?.outputTranscription?.text || '';
 
     // While the screen is the answer, whatever the model says is not played.
     const audio = current.muted ? [] : audioPartsOf(frame);
@@ -235,6 +250,11 @@ export function createGeminiVoice({
         current.turn.active = false;
         if (modelSpeaking(current.streamer)) current.streamer.stop();
       }
+      // A held phrase that is about to act goes on the bus first, as a heard one does.
+      if (held && !held.recorded) {
+        held.recorded = true;
+        current.frames.push({ direction: 'in', frame: { serverContent: { inputTranscription: { text: held.text } } } });
+      }
       const frames = current.frames.splice(0, MIRROR_LIMIT);
       const { results, screen } = await post('/api/live/gemini/tools', { ...frame, frames, today: deadlineFromToday(0) });
       if (screen) {
@@ -243,7 +263,18 @@ export function createGeminiVoice({
         // From the last sound of the person's voice, and the part of it the worker took.
         remember(current, { vlShowTiming: { ms: shownAt - spokeAt, workerMs: shownAt - askedAt, filter: screen.context?.filter || screen.context?.view } }, 'in');
       }
+      if (held) {
+        if (results.some(result => result.response?.status !== 'rejected')) held.done = true;
+        if (results.some(result => result.response?.status === 'ok')) held.read = true;
+      }
       send(current, buildToolResponse(results));
+    }
+
+    // The held turn is over once the model has closed it, whatever it did.
+    if (held && frame.serverContent?.turnComplete && !frame.toolCall) {
+      const said = spokenText(held.said);
+      // Text is shown only for what needs reading: a question, or the answer to one.
+      held.finish({ recognized: held.done, say: held.read || (!held.done && said.endsWith('?')) ? said : '' });
     }
 
     // The session is ending on the server's terms; say so rather than dying silently.
@@ -268,6 +299,7 @@ export function createGeminiVoice({
 
   async function start() {
     if (session) return;
+    closeQuiet();
     const current = { socket: null, recorder: null, streamer: null, frames: [], timer: null, watchdog: null, ready: false, heard: '', speaking: false, turn: { active: false, lastAudioAt: 0 } };
     session = current;
 
@@ -300,7 +332,8 @@ export function createGeminiVoice({
           current.speaking = speaking;
           setStatus(speaking ? 'Отвечает' : 'Слушаю', 'active');
         }
-        if (speaking) return;
+        // While a card is held the words are meant for it, not for the conversation.
+        if (speaking || current.paused) return;
         // Audio frames are the bulk of the traffic and say nothing a transcript does not.
         // Before the socket is open they are dropped: a second of lost silence costs nothing.
         send(current, { realtimeInput: { audio: { data, mimeType: `audio/pcm;rate=${GEMINI_INPUT_SAMPLE_RATE}` } } }, { log: false });
@@ -363,5 +396,100 @@ export function createGeminiVoice({
 
   button?.addEventListener('click', () => (session ? stop() : start()));
 
-  return { start, stop, get active() { return Boolean(session); } };
+  function closeQuiet() {
+    const current = quiet;
+    quiet = null;
+    if (!current) return;
+    clearTimeout(current.idle);
+    current.held?.fail(new Error('Сессия Gemini закрыта'));
+    try { current.socket?.close(); } catch { /* already gone */ }
+    mirror(current);
+    post('/api/live/gemini/session/stop', { reason: 'held' }).catch(() => {});
+  }
+
+  function openQuiet() {
+    if (quiet) { clearTimeout(quiet.idle); return quiet.opening; }
+    const current = { quiet: true, socket: null, frames: [], turn: { active: false }, muted: true };
+    quiet = current;
+    current.opening = (async () => {
+      const { token, model } = await post('/api/live/gemini/session');
+      if (quiet !== current) throw new Error('Отменено');
+      await new Promise((resolve, reject) => {
+        current.opened = resolve;
+        const failed = () => { reject(new Error('Gemini закрыл соединение')); current.held?.fail(new Error('Gemini закрыл соединение')); if (quiet === current) closeQuiet(); };
+        current.socket = new WebSocketCtor(`${GEMINI_WS_URL}?access_token=${encodeURIComponent(token)}`);
+        current.socket.addEventListener('open', () => send(current, buildClientSetup(model)));
+        current.socket.addEventListener('close', failed);
+        current.socket.addEventListener('error', failed);
+        current.socket.addEventListener('message', async (event) => {
+          const raw = typeof event.data === 'string' ? event.data : await event.data.text();
+          let frame;
+          try { frame = JSON.parse(raw); } catch { return; }
+          current.muted = true; // nothing it says is ever played or journaled
+          remember(current, frame.serverContent ? { ...frame, serverContent: { ...frame.serverContent, outputTranscription: undefined } } : frame, 'in');
+          try { await handleFrame(current, frame); } catch (error) { current.held?.fail(error); }
+        });
+      });
+    })();
+    current.opening.catch(() => { if (quiet === current) closeQuiet(); });
+    return current.opening;
+  }
+
+  /** One held phrase as one turn of the session. */
+  async function turn(current, text, task) {
+    const result = new Promise((resolve, reject) => {
+      const done = (end) => { clearTimeout(timer); current.held = null; end(); };
+      const timer = setTimeout(() => done(() => reject(new Error('Gemini не ответил'))), HELD_TIMEOUT_MS);
+      current.held = { text, said: '', done: false, recorded: false, read: false,
+        finish: (value) => done(() => resolve(value)), fail: (error) => done(() => reject(error)) };
+    });
+    current.muted = true;
+    current.streamer?.stop();
+    const message = `[${HOLD_MARK} «${task.title}», id ${task.taskId}] ${text}`;
+    if (!send(current, { realtimeInput: { text: message } })) current.held.fail(new Error('Нет соединения с Gemini'));
+    return result;
+  }
+
+  /** What was said holding a task, through the pipeline of the Gemini button. Answers whether
+   *  a command came out of it; throws when Gemini could not be asked. */
+  function run(text, task) {
+    const next = heldQueue.then(async () => {
+      if (session?.ready) return turn(session, text, task);
+      await openQuiet();
+      const current = quiet;
+      let result;
+      try { result = await turn(current, text, task); }
+      catch (error) { if (quiet === current) closeQuiet(); throw error; }
+      // A question keeps the session for its answer; otherwise the next hold gets a fresh table.
+      if (quiet === current) {
+        current.asked = result.say.endsWith('?');
+        if (current.asked) keepOpen(current);
+        else closeQuiet();
+      }
+      return result;
+    });
+    heldQueue = next.catch(() => {});
+    return next;
+  }
+
+  function keepOpen(current) {
+    clearTimeout(current.idle);
+    current.idle = setTimeout(closeQuiet, HELD_OPEN_MS);
+  }
+
+  /** The hold has begun: the session opens while the person is still speaking. */
+  function prepare() {
+    if (session) session.paused = true;
+    else openQuiet().catch(() => {});
+  }
+
+  /** The finger is up or the hold was dropped. */
+  function release({ cancelled = false } = {}) {
+    if (session) session.paused = false;
+    else if (cancelled && quiet && !quiet.held) {
+      if (quiet.asked) keepOpen(quiet); else closeQuiet();
+    }
+  }
+
+  return { start, stop, run, prepare, release, get active() { return Boolean(session); } };
 }

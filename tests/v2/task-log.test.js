@@ -23,3 +23,12 @@ describe('task thread', () => {
     expect(threadOf(runtime, 'b')).toEqual({ total: 0, entries: [] });
   });
 });
+
+describe('task thread after Gemini took over held cards', () => {
+  it('shows a held phrase that became no command and hides the ones that did', async () => {
+    const runtime = runtimeWith(async () => JSON.stringify({ commands: [{ command: 'setStatus', actId: 'a', actType: 'task', payload: { status: 'Pause' } }] }));
+    await say(runtime, 'a', 'на паузу', 1);
+    await runtime.submit({ key: { clientKey: 'c', seq: 2 }, context: { elementId: 'task:a', view: 'list', revision: 0 }, speech: { role: 'user', text: 'купить хлеб', source: 'hold' } });
+    expect(threadOf(runtime, 'a').entries.map(entry => entry.text)).toEqual(['купить хлеб']);
+  });
+});

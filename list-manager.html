@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-<meta name="preview-build-hash" content="v02-a280464d4f22f796">
+<meta name="preview-build-hash" content="v02-2c3a25eb38240a7f">
 <title>Список</title>
 <style>
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
@@ -1104,7 +1104,7 @@ header h1 { flex: 1; font-size: 20px; font-weight: 700; color: #1a1a2e; }
 </div>
 
 <script>
-window.__LIST_MANAGER_BUILD_HASH__ = "v02-a280464d4f22f796";
+window.__LIST_MANAGER_BUILD_HASH__ = "v02-2c3a25eb38240a7f";
 </script>
 <script>
 (() => {
@@ -1892,7 +1892,7 @@ window.__LIST_MANAGER_BUILD_HASH__ = "v02-a280464d4f22f796";
 .v02-heard{background:#2d6cdf;font-style:normal}
 .v02-toast{pointer-events:auto;border:0;border-radius:12px;padding:13px 18px;max-width:540px;background:#1a1a2e;color:white;box-shadow:0 5px 20px #0002;font:inherit;text-align:left;cursor:pointer}
 .v02-voice-target{outline:2px solid #007aff;outline-offset:2px}
-.v02-transcript{position:fixed;z-index:2300;max-width:min(420px,90vw);padding:10px 14px;background:#fff;border:1px solid #007aff;border-radius:12px;box-shadow:0 5px 20px #0002;color:#1a1a2e;pointer-events:none;font-size:15px}
+.v02-transcript{position:fixed;overflow:hidden;width:max-content;z-index:2300;max-width:min(420px,90vw);padding:10px 14px;background:#fff;border:1px solid #007aff;border-radius:12px;box-shadow:0 5px 20px #0002;color:#1a1a2e;pointer-events:none;font-size:15px}
 .v02-transcript[data-state=starting]{border-color:#c7c7cc;color:#8e8e93}
 .v02-transcript[data-state=recording]::before{content:'';display:inline-block;width:8px;height:8px;margin-right:8px;border-radius:50%;background:#ff3b30;vertical-align:middle}
 .v02-transcript[data-state=editing]{border:2px solid #007aff;box-shadow:0 0 0 4px #007aff20,0 5px 20px #0002;background:#f5faff;white-space:pre-line}
@@ -2281,7 +2281,7 @@ button:focus-visible,a:focus-visible{outline:3px solid #007aff;outline-offset:3p
       const body = {
         key: { clientKey: this.clientKey, seq: ++this.seq },
         context: input.context || this.context(),
-        ...input.command ? { command: input.command } : { text: input.text.trim() }
+        ...input.speech ? { speech: input.speech } : input.command ? { command: input.command } : { text: input.text.trim() }
       };
       this.writeStorage("voicelist.v02.seq", String(this.seq));
       this.pending.set(body.key.seq, body);
@@ -3133,16 +3133,20 @@ button:focus-visible,a:focus-visible{outline:3px solid #007aff;outline-offset:3p
       const shown = heard || voice.error || (voice.ready ? "\u0413\u043E\u0432\u043E\u0440\u0438\u0442\u0435\u2026" : "\u0412\u043A\u043B\u044E\u0447\u0430\u044E \u043C\u0438\u043A\u0440\u043E\u0444\u043E\u043D\u2026");
       overlay.textContent = overlay.dataset.state === "editing" ? `${shown}
 ${editHint}` : shown;
+      overlay.scrollTop = overlay.scrollHeight;
     }
     startVoice(target, p) {
       this.realtime?.stop();
       const voice = this.voice?.target.element === target.element ? this.voice : this.prepareVoice(target);
       voice.shown = true;
+      if (target.taskId) this.holdAgent?.prepare();
       target.element.classList.add("v02-voice-target");
       const overlay = this.$("v02-transcript");
       overlay.hidden = false;
-      overlay.style.left = `${Math.max(8, Math.min(p.x - 100, this.win.innerWidth - 280))}px`;
-      overlay.style.top = `${Math.max(8, p.y - 75)}px`;
+      overlay.style.left = `${Math.max(8, Math.min(p.x - 140, this.win.innerWidth - 320))}px`;
+      overlay.style.top = "auto";
+      overlay.style.bottom = `${this.win.innerHeight - p.y + 44}px`;
+      overlay.style.maxHeight = `${Math.max(44, p.y - 52)}px`;
       this.drawVoice(voice);
       voice.asr.speak?.();
     }
@@ -3159,6 +3163,7 @@ ${text}`;
       this.voice = null;
       if (!voice) return;
       voice.live = false;
+      if (voice.shown) this.holdAgent?.release({ cancelled: true });
       voice.target.element.classList.remove("v02-voice-target");
       void (voice.asr.abort ? voice.asr.abort() : voice.asr.stop());
       if (voice.shown && this.$("v02-transcript")) this.$("v02-transcript").hidden = true;
@@ -3173,6 +3178,7 @@ ${text}`;
       if (this.voiceTailMs) await new Promise((resolve) => setTimeout(resolve, this.voiceTailMs));
       if (voice.asr.hasInterim?.() === false && voice.live && this.$("v02-transcript")) this.$("v02-transcript").textContent = "\u0420\u0430\u0441\u043F\u043E\u0437\u043D\u0430\u044E\u2026";
       await voice.asr.stop();
+      this.holdAgent?.release({ cancelled: !(voice.final || voice.text).trim() && !edit });
       const text = (voice.final || voice.text).trim();
       voice.target.element.classList.remove("v02-voice-target");
       if (voice.live && this.$("v02-transcript")) this.$("v02-transcript").hidden = true;
@@ -3191,7 +3197,33 @@ ${text}`;
         if (voice.error) this.showToast(`\u0420\u0435\u0447\u044C \u043D\u0435 \u043E\u0442\u043F\u0440\u0430\u0432\u043B\u0435\u043D\u0430. ${voice.error}.`);
         return;
       }
-      await this.handleInput({ text, context: this.context(target) });
+      await this.sendHeld(text, target);
+    }
+    /** A held phrase on a task goes where the words of the Gemini button go (entry.js sets
+     *  holdAgent). What did not become a command stays in the task's thread. Anything else held
+     *  (an action row, a menu) is handled as before. */
+    async sendHeld(text, target) {
+      if (!this.holdAgent || !target.taskId || target.id?.startsWith("action:")) {
+        await this.handleInput({ text, context: this.context(target) });
+        return;
+      }
+      const title = target.node?.props.title || this.taskTitle(target.taskId);
+      let result;
+      try {
+        result = await this.holdAgent.run(text, { taskId: target.taskId, title });
+      } catch (error) {
+        this.showToast(`Gemini \u043D\u0435 \u0432\u044B\u043F\u043E\u043B\u043D\u0438\u043B: ${error.message}. \u0424\u0440\u0430\u0437\u0430 \u0432 \u0442\u0440\u0435\u0434\u0435 \u0437\u0430\u0434\u0430\u0447\u0438.`);
+      }
+      if (result?.say) this.showToast(result.say);
+      if (result?.recognized) {
+        this.pollNow();
+        return;
+      }
+      await this.handleInput({ speech: { role: "user", text, source: "hold" }, context: { ...this.context(target), elementId: "task:" + target.taskId } });
+      if (this.viewContext.view === "edit") await this.loadDocument();
+    }
+    taskTitle(taskId) {
+      return [...this.nodes.values()].find((node) => node.props.taskId === taskId && node.props.title)?.props.title || "";
     }
     editTranscript(text, target) {
       const overlay = this.node("div", { className: "v02-edit-transcript", role: "dialog", "aria-modal": "true", "aria-label": "\u0420\u0435\u0434\u0430\u043A\u0442\u0438\u0440\u043E\u0432\u0430\u043D\u0438\u0435 \u0440\u0430\u0441\u043F\u043E\u0437\u043D\u0430\u043D\u043D\u043E\u0433\u043E \u0442\u0435\u043A\u0441\u0442\u0430" });
@@ -3204,12 +3236,15 @@ ${text}`;
         overlay.remove();
         this.transcriptEditor = null;
       };
-      cancel.onclick = close;
+      cancel.onclick = () => {
+        close();
+        this.holdAgent?.release({ cancelled: true });
+      };
       send.onclick = async () => {
         if (!input.value.trim()) return;
-        const value = input.value;
+        const value = input.value.trim();
         close();
-        await this.handleInput({ text: value, context: this.context(target) });
+        await this.sendHeld(value, target);
       };
       nav.append(cancel, send);
       box.append(this.node("h2", {}, "\u0418\u0441\u043F\u0440\u0430\u0432\u0438\u0442\u044C \u0442\u0435\u043A\u0441\u0442"), input, nav);
@@ -4071,6 +4106,7 @@ class AudioProcessingWorklet extends AudioWorkletProcessor {
 
   // src/v2/domain/gemini-protocol.js
   var GEMINI_MODEL = "gemini-3.8-live";
+  var HOLD_MARK = "\u0423\u0434\u0435\u0440\u0436\u0430\u043D\u0430 \u0437\u0430\u0434\u0430\u0447\u0430";
   var GEMINI_INPUT_SAMPLE_RATE = 16e3;
   var GEMINI_OUTPUT_SAMPLE_RATE = 24e3;
   var GEMINI_WS_URL = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained";
@@ -4168,6 +4204,9 @@ class AudioProcessingWorklet extends AudioWorkletProcessor {
     if (context && streamer.scheduledTime > context.currentTime - SPEAKER_TAIL_MS / 1e3) return true;
     return Boolean(turn.active) && now - (turn.lastAudioAt || 0) < TURN_GAP_MS;
   }
+  var HELD_TIMEOUT_MS = 15e3;
+  var HELD_OPEN_MS = 6e4;
+  var spokenText = (text) => String(text || "").replace(/<[^>]*>|\{[^}]*\}/g, "").replace(/\s+/g, " ").trim();
   function createGeminiVoice({
     button,
     status,
@@ -4179,6 +4218,8 @@ class AudioProcessingWorklet extends AudioWorkletProcessor {
     }
   } = {}) {
     let session = null;
+    let quiet = null;
+    let heldQueue = Promise.resolve();
     const setStatus = (text, state = "") => {
       if (!status) return;
       status.textContent = text || "";
@@ -4215,9 +4256,12 @@ class AudioProcessingWorklet extends AudioWorkletProcessor {
       if (frame.setupComplete) {
         current.ready = true;
         clearTimeout(current.watchdog);
-        setStatus("\u0421\u043B\u0443\u0448\u0430\u044E", "active");
+        if (current.quiet) current.opened?.();
+        else setStatus("\u0421\u043B\u0443\u0448\u0430\u044E", "active");
         return;
       }
+      const held = current.held;
+      if (held) held.said += frame.serverContent?.outputTranscription?.text || "";
       const audio = current.muted ? [] : audioPartsOf(frame);
       if (audio.length) {
         current.turn.active = true;
@@ -4252,6 +4296,10 @@ class AudioProcessingWorklet extends AudioWorkletProcessor {
           current.turn.active = false;
           if (modelSpeaking(current.streamer)) current.streamer.stop();
         }
+        if (held && !held.recorded) {
+          held.recorded = true;
+          current.frames.push({ direction: "in", frame: { serverContent: { inputTranscription: { text: held.text } } } });
+        }
         const frames = current.frames.splice(0, MIRROR_LIMIT);
         const { results, screen } = await post("/api/live/gemini/tools", { ...frame, frames, today: deadlineFromToday(0) });
         if (screen) {
@@ -4259,7 +4307,15 @@ class AudioProcessingWorklet extends AudioWorkletProcessor {
           const shownAt = Date.now();
           remember(current, { vlShowTiming: { ms: shownAt - spokeAt, workerMs: shownAt - askedAt, filter: screen.context?.filter || screen.context?.view } }, "in");
         }
+        if (held) {
+          if (results.some((result) => result.response?.status !== "rejected")) held.done = true;
+          if (results.some((result) => result.response?.status === "ok")) held.read = true;
+        }
         send(current, buildToolResponse(results));
+      }
+      if (held && frame.serverContent?.turnComplete && !frame.toolCall) {
+        const said = spokenText(held.said);
+        held.finish({ recognized: held.done, say: held.read || !held.done && said.endsWith("?") ? said : "" });
       }
       if (frame.goAway) setStatus("\u0421\u0435\u0441\u0441\u0438\u044F \u0438\u0441\u0442\u0435\u043A\u0430\u0435\u0442, \u043D\u0430\u0447\u043D\u0438\u0442\u0435 \u0437\u0430\u043D\u043E\u0432\u043E", "warn");
     }
@@ -4278,6 +4334,7 @@ class AudioProcessingWorklet extends AudioWorkletProcessor {
     }
     async function start() {
       if (session) return;
+      closeQuiet();
       const current = { socket: null, recorder: null, streamer: null, frames: [], timer: null, watchdog: null, ready: false, heard: "", speaking: false, turn: { active: false, lastAudioAt: 0 } };
       session = current;
       try {
@@ -4301,7 +4358,7 @@ class AudioProcessingWorklet extends AudioWorkletProcessor {
             current.speaking = speaking;
             setStatus(speaking ? "\u041E\u0442\u0432\u0435\u0447\u0430\u0435\u0442" : "\u0421\u043B\u0443\u0448\u0430\u044E", "active");
           }
-          if (speaking) return;
+          if (speaking || current.paused) return;
           send(current, { realtimeInput: { audio: { data, mimeType: `audio/pcm;rate=${GEMINI_INPUT_SAMPLE_RATE}` } } }, { log: false });
         };
         setStatus("\u0417\u0430\u043F\u0443\u0441\u043A\u0430\u044E \u043E\u0431\u0440\u0430\u0431\u043E\u0442\u043A\u0443\u2026");
@@ -4370,7 +4427,128 @@ class AudioProcessingWorklet extends AudioWorkletProcessor {
       if (reason !== "error") setStatus(reason === "client" ? "" : "\u0420\u0430\u0437\u0433\u043E\u0432\u043E\u0440 \u0437\u0430\u0432\u0435\u0440\u0448\u0451\u043D");
     }
     button?.addEventListener("click", () => session ? stop() : start());
-    return { start, stop, get active() {
+    function closeQuiet() {
+      const current = quiet;
+      quiet = null;
+      if (!current) return;
+      clearTimeout(current.idle);
+      current.held?.fail(new Error("\u0421\u0435\u0441\u0441\u0438\u044F Gemini \u0437\u0430\u043A\u0440\u044B\u0442\u0430"));
+      try {
+        current.socket?.close();
+      } catch {
+      }
+      mirror(current);
+      post("/api/live/gemini/session/stop", { reason: "held" }).catch(() => {
+      });
+    }
+    function openQuiet() {
+      if (quiet) {
+        clearTimeout(quiet.idle);
+        return quiet.opening;
+      }
+      const current = { quiet: true, socket: null, frames: [], turn: { active: false }, muted: true };
+      quiet = current;
+      current.opening = (async () => {
+        const { token, model } = await post("/api/live/gemini/session");
+        if (quiet !== current) throw new Error("\u041E\u0442\u043C\u0435\u043D\u0435\u043D\u043E");
+        await new Promise((resolve, reject) => {
+          current.opened = resolve;
+          const failed = () => {
+            reject(new Error("Gemini \u0437\u0430\u043A\u0440\u044B\u043B \u0441\u043E\u0435\u0434\u0438\u043D\u0435\u043D\u0438\u0435"));
+            current.held?.fail(new Error("Gemini \u0437\u0430\u043A\u0440\u044B\u043B \u0441\u043E\u0435\u0434\u0438\u043D\u0435\u043D\u0438\u0435"));
+            if (quiet === current) closeQuiet();
+          };
+          current.socket = new WebSocketCtor(`${GEMINI_WS_URL}?access_token=${encodeURIComponent(token)}`);
+          current.socket.addEventListener("open", () => send(current, buildClientSetup(model)));
+          current.socket.addEventListener("close", failed);
+          current.socket.addEventListener("error", failed);
+          current.socket.addEventListener("message", async (event) => {
+            const raw = typeof event.data === "string" ? event.data : await event.data.text();
+            let frame;
+            try {
+              frame = JSON.parse(raw);
+            } catch {
+              return;
+            }
+            current.muted = true;
+            remember(current, frame.serverContent ? { ...frame, serverContent: { ...frame.serverContent, outputTranscription: void 0 } } : frame, "in");
+            try {
+              await handleFrame(current, frame);
+            } catch (error) {
+              current.held?.fail(error);
+            }
+          });
+        });
+      })();
+      current.opening.catch(() => {
+        if (quiet === current) closeQuiet();
+      });
+      return current.opening;
+    }
+    async function turn(current, text, task) {
+      const result = new Promise((resolve, reject) => {
+        const done = (end) => {
+          clearTimeout(timer);
+          current.held = null;
+          end();
+        };
+        const timer = setTimeout(() => done(() => reject(new Error("Gemini \u043D\u0435 \u043E\u0442\u0432\u0435\u0442\u0438\u043B"))), HELD_TIMEOUT_MS);
+        current.held = {
+          text,
+          said: "",
+          done: false,
+          recorded: false,
+          read: false,
+          finish: (value) => done(() => resolve(value)),
+          fail: (error) => done(() => reject(error))
+        };
+      });
+      current.muted = true;
+      current.streamer?.stop();
+      const message = `[${HOLD_MARK} \xAB${task.title}\xBB, id ${task.taskId}] ${text}`;
+      if (!send(current, { realtimeInput: { text: message } })) current.held.fail(new Error("\u041D\u0435\u0442 \u0441\u043E\u0435\u0434\u0438\u043D\u0435\u043D\u0438\u044F \u0441 Gemini"));
+      return result;
+    }
+    function run(text, task) {
+      const next = heldQueue.then(async () => {
+        if (session?.ready) return turn(session, text, task);
+        await openQuiet();
+        const current = quiet;
+        let result;
+        try {
+          result = await turn(current, text, task);
+        } catch (error) {
+          if (quiet === current) closeQuiet();
+          throw error;
+        }
+        if (quiet === current) {
+          current.asked = result.say.endsWith("?");
+          if (current.asked) keepOpen(current);
+          else closeQuiet();
+        }
+        return result;
+      });
+      heldQueue = next.catch(() => {
+      });
+      return next;
+    }
+    function keepOpen(current) {
+      clearTimeout(current.idle);
+      current.idle = setTimeout(closeQuiet, HELD_OPEN_MS);
+    }
+    function prepare() {
+      if (session) session.paused = true;
+      else openQuiet().catch(() => {
+      });
+    }
+    function release({ cancelled = false } = {}) {
+      if (session) session.paused = false;
+      else if (cancelled && quiet && !quiet.held) {
+        if (quiet.asked) keepOpen(quiet);
+        else closeQuiet();
+      }
+    }
+    return { start, stop, run, prepare, release, get active() {
       return Boolean(session);
     } };
   }
@@ -4382,7 +4560,7 @@ class AudioProcessingWorklet extends AudioWorkletProcessor {
   async function bootstrap() {
     const client = new Client({ view: "frontier" });
     window.__voiceListClient = client;
-    document.documentElement.dataset.previewBuildHash = false ? "v02-dev" : "v02-a280464d4f22f796";
+    document.documentElement.dataset.previewBuildHash = false ? "v02-dev" : "v02-2c3a25eb38240a7f";
     await client.connect();
     if (browserRecognitionBreaks(navigator.userAgent)) {
       client.localEngine = createLocalEngine(window, FILES, {
@@ -4440,6 +4618,7 @@ class AudioProcessingWorklet extends AudioWorkletProcessor {
       onShow: (screen) => client.show(screen)
     });
     window.__geminiVoice = gemini;
+    client.holdAgent = gemini;
     client.realtime = live;
     window.__liveVoice = live;
     $("settings-btn")?.addEventListener("click", () => {

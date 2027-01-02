@@ -275,7 +275,7 @@ export class Client {
   async submit(input, { awaitingResult = false } = {}) {
     if (typeof input.text === 'string' && !input.text.trim()) return null;
     const body = { key: { clientKey: this.clientKey, seq: ++this.seq }, context: input.context || this.context(),
-      ...(input.command ? { command: input.command } : { text: input.text.trim() }) };
+      ...(input.speech ? { speech: input.speech } : input.command ? { command: input.command } : { text: input.text.trim() }) };
     this.writeStorage('voicelist.v02.seq', String(this.seq));
     this.pending.set(body.key.seq, body);
     this.savePending();
@@ -927,15 +927,20 @@ export class Client {
     const heard = voice.final && voice.text !== voice.final ? `${voice.final} ${voice.text}` : voice.text;
     const shown = heard || voice.error || (voice.ready ? 'Говорите…' : 'Включаю микрофон…');
     overlay.textContent = overlay.dataset.state === 'editing' ? `${shown}\n${editHint}` : shown;
+    overlay.scrollTop = overlay.scrollHeight; // when there is no room above, the latest words show
   }
   startVoice(target, p) {
     this.realtime?.stop();
     const voice = this.voice?.target.element === target.element ? this.voice : this.prepareVoice(target);
     voice.shown = true;
+    if (target.taskId) this.holdAgent?.prepare();
     target.element.classList.add('v02-voice-target');
     const overlay = this.$('v02-transcript'); overlay.hidden = false;
-    overlay.style.left = `${Math.max(8, Math.min(p.x - 100, this.win.innerWidth - 280))}px`;
-    overlay.style.top = `${Math.max(8, p.y - 75)}px`;
+    // Its bottom stays above the finger, so a long transcript grows upwards and never under it.
+    overlay.style.left = `${Math.max(8, Math.min(p.x - 140, this.win.innerWidth - 320))}px`;
+    overlay.style.top = 'auto';
+    overlay.style.bottom = `${this.win.innerHeight - p.y + 44}px`;
+    overlay.style.maxHeight = `${Math.max(44, p.y - 52)}px`;
     this.drawVoice(voice);
     voice.asr.speak?.();
   }
@@ -948,6 +953,7 @@ export class Client {
     const voice = this.voice; this.voice = null;
     if (!voice) return;
     voice.live = false;
+    if (voice.shown) this.holdAgent?.release({ cancelled: true });
     voice.target.element.classList.remove('v02-voice-target'); void (voice.asr.abort ? voice.asr.abort() : voice.asr.stop());
     if (voice.shown && this.$('v02-transcript')) this.$('v02-transcript').hidden = true;
   }
@@ -963,6 +969,7 @@ export class Client {
     if (this.voiceTailMs) await new Promise((resolve) => setTimeout(resolve, this.voiceTailMs));
     if (voice.asr.hasInterim?.() === false && voice.live && this.$('v02-transcript')) this.$('v02-transcript').textContent = 'Распознаю…';
     await voice.asr.stop();
+    this.holdAgent?.release({ cancelled: !(voice.final || voice.text).trim() && !edit });
     const text = (voice.final || voice.text).trim();
     voice.target.element.classList.remove('v02-voice-target');
     if (voice.live && this.$('v02-transcript')) this.$('v02-transcript').hidden = true;
@@ -983,14 +990,29 @@ export class Client {
     }
     // What was recognised is sent even if recognition failed after it: the words are the person's.
     if (!text) { if (voice.error) this.showToast(`Речь не отправлена. ${voice.error}.`); return; }
-    await this.handleInput({ text, context: this.context(target) });
+    await this.sendHeld(text, target);
   }
+  /** A held phrase on a task goes where the words of the Gemini button go (entry.js sets
+   *  holdAgent). What did not become a command stays in the task's thread. Anything else held
+   *  (an action row, a menu) is handled as before. */
+  async sendHeld(text, target) {
+    if (!this.holdAgent || !target.taskId || target.id?.startsWith('action:')) { await this.handleInput({ text, context: this.context(target) }); return; }
+    const title = target.node?.props.title || this.taskTitle(target.taskId);
+    let result;
+    try { result = await this.holdAgent.run(text, { taskId: target.taskId, title }); }
+    catch (error) { this.showToast(`Gemini не выполнил: ${error.message}. Фраза в треде задачи.`); }
+    if (result?.say) this.showToast(result.say);
+    if (result?.recognized) { this.pollNow(); return; }
+    await this.handleInput({ speech: { role: 'user', text, source: 'hold' }, context: { ...this.context(target), elementId: 'task:' + target.taskId } });
+    if (this.viewContext.view === 'edit') await this.loadDocument();
+  }
+  taskTitle(taskId) { return [...this.nodes.values()].find((node) => node.props.taskId === taskId && node.props.title)?.props.title || ''; }
   editTranscript(text, target) {
     const overlay = this.node('div', { className: 'v02-edit-transcript', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Редактирование распознанного текста' });
     const box = this.node('section'); const input = this.node('textarea', { id: 'transcript-edit-input', value: text });
     const nav = this.node('nav'); const cancel = this.node('button', { className: 'btn btn-cancel' }, 'Отмена'); const send = this.node('button', { className: 'v02-primary' }, 'Отправить');
     const close = () => { overlay.remove(); this.transcriptEditor = null; };
-    cancel.onclick = close; send.onclick = async () => { if (!input.value.trim()) return; const value = input.value; close(); await this.handleInput({ text: value, context: this.context(target) }); };
+    cancel.onclick = () => { close(); this.holdAgent?.release({ cancelled: true }); }; send.onclick = async () => { if (!input.value.trim()) return; const value = input.value.trim(); close(); await this.sendHeld(value, target); };
     nav.append(cancel, send); box.append(this.node('h2', {}, 'Исправить текст'), input, nav); overlay.append(box); this.$('app-root').append(overlay); this.transcriptEditor = overlay;
     try { input.focus({ preventScroll: true }); } catch { input.focus(); }
     const end = input.value.length;

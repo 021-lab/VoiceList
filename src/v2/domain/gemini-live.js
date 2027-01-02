@@ -7,7 +7,7 @@
 import { LIVE_TOOLS, TASK_RULES, formatTaskSnapshot } from './live-session.js';
 import { fail } from './contracts.js';
 import { SHOW_FILTERS } from './show-tasks.js';
-import { GEMINI_MODEL, GEMINI_TOKENS_URL, GEMINI_VOICE, GEMINI_LANGUAGE } from './gemini-protocol.js';
+import { GEMINI_MODEL, GEMINI_TOKENS_URL, GEMINI_VOICE, GEMINI_LANGUAGE, HOLD_MARK } from './gemini-protocol.js';
 
 // The wire protocol lives in its own module so the page can import it without dragging the
 // server domain — and zod behind it — into the bundle.
@@ -133,6 +133,23 @@ export const SHOW_RULES = `
   отели, визы, паром, названия городов.
 `.trim();
 
+/** A held card sends its transcript to the session as text. Outside the editable prompt, as
+ *  SHOW_RULES: only an explicit command may act — anything else the person wrote stays in the
+ *  task's thread (owner, 2027-01-02: «купить хлеб» is not a command). */
+export const HOLD_RULES = `
+Сообщения вида «[${HOLD_MARK} «название», id X] текст» — это то, что пользователь сказал, держа
+палец на этой задаче. «Это», «её», «здесь» — про неё; переспрашивать, какая задача, не нужно.
+Для таких сообщений:
+- Инструмент вызывай только при явной команде в тексте: «добавь», «создай», «запиши», «поставь»,
+  «отложи», «готово», «сделано», «переименуй», «перенеси», «удали», «срок», «комментарий»,
+  «бриф», «покажи» и равные им по смыслу повеления или сообщения о выполнении («купил»).
+- Всё остальное — названное дело без команды («купить хлеб»), мысль, пересказ, замечание — не
+  команда: не вызывай ни одного инструмента и ничего не отвечай. Это не подзадача и не комментарий.
+  Сведения без слов «запомни», «заметка», «инфо» («код от двери 4512») — тоже не команда.
+- Уточняющий вопрос задавай только когда команда есть, а выполнить её без уточнения нельзя.
+- После выполненной команды ничего не говори.
+`.trim();
+
 /** Gemini takes an OpenAPI subset, not JSON Schema: it has no additionalProperties and no
  *  union types. A nullable field is declared with nullable instead of ['string','null']. */
 function toGeminiSchema(schema) {
@@ -194,7 +211,7 @@ export function geminiFunctionDeclarations(tools = LIVE_TOOLS) {
  *  аккаунт, а потом послать деньги» into two unrelated root tasks and told a new session it had
  *  no past. */
 export function composeGeminiInstructions(prompt, snapshot) {
-  return [String(prompt || '').trim(), '', 'Правила работы с задачами:', TASK_RULES, '', SHOW_RULES, '', '<tasks>', snapshot, '</tasks>'].join('\n');
+  return [String(prompt || '').trim(), '', 'Правила работы с задачами:', TASK_RULES, '', SHOW_RULES, '', HOLD_RULES, '', '<tasks>', snapshot, '</tasks>'].join('\n');
 }
 
 /** The setup a session starts with — the same object either side would send as its first
