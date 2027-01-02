@@ -180,7 +180,7 @@ Grok-поля: на карточке `grok = { configured, messages: GrokMessage
 
 | Метод, путь | Вход | Ответ |
 |---|---|---|
-| `POST /api/transcribe?target=<taskId>` | тело — аудио до 4 МБ, `Content-Type` аудио | `{text}`. Так распознаётся голос при удержании задачи на iPhone и в Safari (`src/asr-server.js`); в Chrome и на Android — браузер |
+| `POST /api/transcribe?target=<taskId>` | тело — аудио до 4 МБ, `Content-Type` аудио | `{text}`. Так распознаётся голос на iPhone и в Safari, пока модель на устройстве не загружена (`src/asr-server.js`); в Chrome и на Android — браузер |
 
 ### GPT-Live
 
