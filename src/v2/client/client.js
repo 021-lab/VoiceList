@@ -1,5 +1,6 @@
 import { BrowserASR } from '../../asr-browser.js';
 import { ServerASR, browserRecognitionBreaks } from '../../asr-server.js';
+import { ShellASR } from '../../asr-shell.js';
 import { MockASR } from '../../asr-mock.js';
 import { deadlineDaysLabel, deadlineFromToday } from '../../task-deadline.js';
 import { GestureController } from './gesture-controller.js';
@@ -21,6 +22,7 @@ const asrErrors = {
 const colors = { Open: '#007aff', Focus: '#ff9500', Pause: '#5856d6', Done: '#34c759', Archive: '#8e8e93', Info: '#0a84ff' };
 const icon = (style, paths) => `<svg viewBox="0 0 24 24" width="24" height="24" ${style}>${paths.map((d) => `<path d="${d}"/>`).join('')}</svg>`;
 const outlineIcon = (...paths) => icon('fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"', paths);
+const editHint = 'Отпустите, чтобы исправить текст. Ещё ниже — отмена';
 // Left swipe menus. Deadlines go warm to cold as the date moves away and use outline icons; tags are black and white with a hashtag.
 const deadlineMenu = [
   [0, 'Сегодня', '#ff3b30', outlineIcon('M12 3c1 3 5 5 5 10a5 5 0 0 1-10 0c0-3 2-4 2-6 1 1 2 2 3 2 0-2-1-4 0-6z')],
@@ -68,9 +70,11 @@ export class Client {
     this.socketRetryTimer = null;
     // Recognition keeps listening this long after release, so the last words are not cut off.
     this.voiceTailMs = voiceTailMs;
-    // Safari and every browser on iPhone hear only the first phrase with the built-in recognizer,
+    // Inside SmileMe Shell the phone recognises speech itself and the text shows while holding.
+    // Elsewhere Safari and every browser on iPhone hear only the first phrase with the built-in recognizer,
     // so there the held phrase is recorded and recognised on the server.
     this.asrFactory = asrFactory || ((target) => this.win.__voiceTest ? new MockASR(this.win.__voiceTest)
+      : ShellASR.supported(this.win) ? new ShellASR({ shell: this.win.shell })
       : browserRecognitionBreaks(this.win.navigator?.userAgent) && ServerASR.supported(this.win) ? new ServerASR({ target: target?.taskId || null, fetchImpl: this.fetch })
       : new BrowserASR());
     this.clientKey = this.readStorage('voicelist.v02.client') || this.win.crypto.randomUUID();
@@ -843,6 +847,8 @@ export class Client {
     root.addEventListener('touchmove', (event) => {
       if (['recording', 'editing', 'dragging', 'swiping', 'cancelled'].includes(this.gesture.state)) event.preventDefault();
     }, { passive: false });
+    // SmileMe Shell sends a held element to its server as a «capture»; a hold here means voice.
+    this.win.shell?.on?.('capture', (event) => { if (this.gesture.state !== 'idle') event.preventDefault(); });
     root.addEventListener('pointerdown', (event) => {
       // A new deliberate press must not be swallowed by the preceding gesture's click guard.
       this.suppressClickUntil = 0;
@@ -860,7 +866,7 @@ export class Client {
       if (this.gesture.state !== 'idle' && event.pointerId === this.pointerId) {
         const state = this.gesture.move(point(event));
         if (['recording', 'editing', 'dragging', 'swiping', 'cancelled'].includes(state)) event.preventDefault();
-        if (state === 'editing') this.transcriptHint('Отпустите, чтобы исправить текст. Ещё ниже — отмена', 'editing');
+        if (state === 'editing') this.transcriptHint(editHint, 'editing');
         if (state === 'cancelled') this.transcriptHint('Ввод отменён', 'cancelled');
       }
     }, { passive: false });
@@ -919,8 +925,10 @@ export class Client {
     const overlay = this.$('v02-transcript'); if (!overlay || !voice.shown || !voice.live) return;
     // «Говорите…» appears only when the browser reports that it really listens.
     if (!['editing', 'cancelled'].includes(overlay.dataset.state)) overlay.dataset.state = voice.ready ? 'recording' : 'starting';
+    if (overlay.dataset.state === 'cancelled') return;
     const heard = voice.final && voice.text !== voice.final ? `${voice.final} ${voice.text}` : voice.text;
-    overlay.textContent = heard || voice.error || (voice.ready ? 'Говорите…' : 'Включаю микрофон…');
+    const shown = heard || voice.error || (voice.ready ? 'Говорите…' : 'Включаю микрофон…');
+    overlay.textContent = overlay.dataset.state === 'editing' ? `${shown}\n${editHint}` : shown;
   }
   startVoice(target, p) {
     this.realtime?.stop();

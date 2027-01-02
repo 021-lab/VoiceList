@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-<meta name="preview-build-hash" content="v02-29c8a438484728ba">
+<meta name="preview-build-hash" content="v02-e396976c13784ec3">
 <title>Список</title>
 <style>
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
@@ -1104,7 +1104,7 @@ header h1 { flex: 1; font-size: 20px; font-weight: 700; color: #1a1a2e; }
 </div>
 
 <script>
-window.__LIST_MANAGER_BUILD_HASH__ = "v02-29c8a438484728ba";
+window.__LIST_MANAGER_BUILD_HASH__ = "v02-e396976c13784ec3";
 </script>
 <script>
 (() => {
@@ -1315,6 +1315,107 @@ window.__LIST_MANAGER_BUILD_HASH__ = "v02-29c8a438484728ba";
     }
     hasInterim() {
       return false;
+    }
+  };
+
+  // src/asr-shell.js
+  var owner = null;
+  var startedByUs = false;
+  var queue = Promise.resolve();
+  var enqueue = (task) => queue = queue.then(task, task);
+  var errorCode = (error) => error?.code === "denied_by_user" ? "denied" : "microphone";
+  var ShellASR = class {
+    static supported(win = globalThis) {
+      const shell = win.shell;
+      return Boolean(shell?.contract >= 1 && shell.listener && shell.has?.("listener"));
+    }
+    constructor({ shell = globalThis.shell } = {}) {
+      this.shell = shell;
+      this.phrases = [];
+      this.current = "";
+      this.unsubscribe = [];
+    }
+    /** On touch nothing is opened: a tap or a scroll must not switch the phone listener on. */
+    start(handlers) {
+      this.handlers = handlers;
+      return true;
+    }
+    /** The hold is confirmed. */
+    speak() {
+      if (this.listening || this.done) return;
+      const previous = owner;
+      owner = this;
+      previous?.detach();
+      this.listening = enqueue(async () => {
+        if (previous && startedByUs) {
+          startedByUs = false;
+          await this.shell.listener.stop();
+        }
+        const state = await this.shell.listener.state();
+        if (owner !== this) return;
+        this.subscribe();
+        if (!state?.on) {
+          await this.shell.listener.start();
+          startedByUs = true;
+        }
+        if (!this.done) this.handlers.onReady?.();
+      }).catch((error) => {
+        this.failed = true;
+        this.handlers.onError(errorCode(error));
+      });
+    }
+    subscribe() {
+      const on = (type, handler) => this.unsubscribe.push(this.shell.on(type, handler));
+      on("listener.partial", (event) => {
+        this.current = String(event?.data?.text || "").trim();
+        this.publish();
+      });
+      on("listener.utterance", (event) => {
+        const text = String(event?.data?.text || "").trim();
+        if (text) this.phrases.push(text);
+        this.current = "";
+        this.publish();
+      });
+      on("listener.state", (event) => {
+        if (event?.data?.on === false && event.data.reason !== "context_changed") this.handlers.onError("aborted");
+      });
+    }
+    get text() {
+      return [...this.phrases, this.current].filter(Boolean).join(" ");
+    }
+    publish() {
+      if (this.text) this.handlers.onInterim(this.text);
+    }
+    detach() {
+      for (const off of this.unsubscribe.splice(0)) off?.();
+    }
+    /** Release: switches the listener off (if this hold switched it on) and hands over the text. */
+    async stop() {
+      if (this.done) return;
+      this.done = true;
+      if (!this.listening) return;
+      await this.listening;
+      this.detach();
+      await enqueue(async () => {
+        if (owner !== this) return;
+        owner = null;
+        if (startedByUs) {
+          startedByUs = false;
+          await this.shell.listener.stop();
+        }
+      }).catch(() => {
+      });
+      if (this.cancelled) return;
+      if (this.text) this.handlers.onFinal(this.text);
+      else if (!this.failed) this.handlers.onError("silence");
+    }
+    /** Cancelled holds (scroll up into drag, pulling far down) send nothing. */
+    abort() {
+      this.cancelled = true;
+      return this.stop();
+    }
+    hasInterim() {
+      return true;
     }
   };
 
@@ -1729,6 +1830,7 @@ button:focus-visible,a:focus-visible{outline:3px solid #007aff;outline-offset:3p
   var colors = { Open: "#007aff", Focus: "#ff9500", Pause: "#5856d6", Done: "#34c759", Archive: "#8e8e93", Info: "#0a84ff" };
   var icon = (style, paths) => `<svg viewBox="0 0 24 24" width="24" height="24" ${style}>${paths.map((d) => `<path d="${d}"/>`).join("")}</svg>`;
   var outlineIcon = (...paths) => icon('fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"', paths);
+  var editHint = "\u041E\u0442\u043F\u0443\u0441\u0442\u0438\u0442\u0435, \u0447\u0442\u043E\u0431\u044B \u0438\u0441\u043F\u0440\u0430\u0432\u0438\u0442\u044C \u0442\u0435\u043A\u0441\u0442. \u0415\u0449\u0451 \u043D\u0438\u0436\u0435 \u2014 \u043E\u0442\u043C\u0435\u043D\u0430";
   var deadlineMenu = [
     [0, "\u0421\u0435\u0433\u043E\u0434\u043D\u044F", "#ff3b30", outlineIcon("M12 3c1 3 5 5 5 10a5 5 0 0 1-10 0c0-3 2-4 2-6 1 1 2 2 3 2 0-2-1-4 0-6z")],
     [1, "\u0417\u0430\u0432\u0442\u0440\u0430", "#f5792a", outlineIcon("M4 12h14", "M13 6l6 6-6 6")],
@@ -1774,7 +1876,7 @@ button:focus-visible,a:focus-visible{outline:3px solid #007aff;outline-offset:3p
       this.socketAttempts = 0;
       this.socketRetryTimer = null;
       this.voiceTailMs = voiceTailMs;
-      this.asrFactory = asrFactory || ((target) => this.win.__voiceTest ? new MockASR(this.win.__voiceTest) : browserRecognitionBreaks(this.win.navigator?.userAgent) && ServerASR.supported(this.win) ? new ServerASR({ target: target?.taskId || null, fetchImpl: this.fetch }) : new BrowserASR());
+      this.asrFactory = asrFactory || ((target) => this.win.__voiceTest ? new MockASR(this.win.__voiceTest) : ShellASR.supported(this.win) ? new ShellASR({ shell: this.win.shell }) : browserRecognitionBreaks(this.win.navigator?.userAgent) && ServerASR.supported(this.win) ? new ServerASR({ target: target?.taskId || null, fetchImpl: this.fetch }) : new BrowserASR());
       this.clientKey = this.readStorage("voicelist.v02.client") || this.win.crypto.randomUUID();
       this.writeStorage("voicelist.v02.client", this.clientKey);
       this.seq = Number(this.readStorage("voicelist.v02.seq") || 0);
@@ -2777,6 +2879,9 @@ button:focus-visible,a:focus-visible{outline:3px solid #007aff;outline-offset:3p
       root.addEventListener("touchmove", (event) => {
         if (["recording", "editing", "dragging", "swiping", "cancelled"].includes(this.gesture.state)) event.preventDefault();
       }, { passive: false });
+      this.win.shell?.on?.("capture", (event) => {
+        if (this.gesture.state !== "idle") event.preventDefault();
+      });
       root.addEventListener("pointerdown", (event) => {
         this.suppressClickUntil = 0;
         if (event.button !== 0 || event.target.closest("input,textarea,select")) return;
@@ -2794,7 +2899,7 @@ button:focus-visible,a:focus-visible{outline:3px solid #007aff;outline-offset:3p
         if (this.gesture.state !== "idle" && event.pointerId === this.pointerId) {
           const state = this.gesture.move(point(event));
           if (["recording", "editing", "dragging", "swiping", "cancelled"].includes(state)) event.preventDefault();
-          if (state === "editing") this.transcriptHint("\u041E\u0442\u043F\u0443\u0441\u0442\u0438\u0442\u0435, \u0447\u0442\u043E\u0431\u044B \u0438\u0441\u043F\u0440\u0430\u0432\u0438\u0442\u044C \u0442\u0435\u043A\u0441\u0442. \u0415\u0449\u0451 \u043D\u0438\u0436\u0435 \u2014 \u043E\u0442\u043C\u0435\u043D\u0430", "editing");
+          if (state === "editing") this.transcriptHint(editHint, "editing");
           if (state === "cancelled") this.transcriptHint("\u0412\u0432\u043E\u0434 \u043E\u0442\u043C\u0435\u043D\u0451\u043D", "cancelled");
         }
       }, { passive: false });
@@ -2907,8 +3012,11 @@ button:focus-visible,a:focus-visible{outline:3px solid #007aff;outline-offset:3p
       const overlay = this.$("v02-transcript");
       if (!overlay || !voice.shown || !voice.live) return;
       if (!["editing", "cancelled"].includes(overlay.dataset.state)) overlay.dataset.state = voice.ready ? "recording" : "starting";
+      if (overlay.dataset.state === "cancelled") return;
       const heard = voice.final && voice.text !== voice.final ? `${voice.final} ${voice.text}` : voice.text;
-      overlay.textContent = heard || voice.error || (voice.ready ? "\u0413\u043E\u0432\u043E\u0440\u0438\u0442\u0435\u2026" : "\u0412\u043A\u043B\u044E\u0447\u0430\u044E \u043C\u0438\u043A\u0440\u043E\u0444\u043E\u043D\u2026");
+      const shown = heard || voice.error || (voice.ready ? "\u0413\u043E\u0432\u043E\u0440\u0438\u0442\u0435\u2026" : "\u0412\u043A\u043B\u044E\u0447\u0430\u044E \u043C\u0438\u043A\u0440\u043E\u0444\u043E\u043D\u2026");
+      overlay.textContent = overlay.dataset.state === "editing" ? `${shown}
+${editHint}` : shown;
     }
     startVoice(target, p) {
       this.realtime?.stop();
@@ -4155,7 +4263,7 @@ class AudioProcessingWorklet extends AudioWorkletProcessor {
   async function bootstrap() {
     const client = new Client({ view: "frontier" });
     window.__voiceListClient = client;
-    document.documentElement.dataset.previewBuildHash = false ? "v02-dev" : "v02-29c8a438484728ba";
+    document.documentElement.dataset.previewBuildHash = false ? "v02-dev" : "v02-e396976c13784ec3";
     await client.connect();
     const $ = (id) => document.getElementById(id);
     const live = createLiveVoice({
